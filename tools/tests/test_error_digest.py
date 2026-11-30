@@ -547,6 +547,59 @@ class NoiseTableTests(unittest.TestCase):
         self.assertEqual(digest.findings, [])
         self.assertEqual(sum(digest.ignored.values()), 1)
 
+    def test_client_registration_refused_by_trusted_hosts_policy_is_noise(self) -> None:
+        refused = (
+            "2026-11-28 02:58:12,300 WARN  [org.keycloak.services] (executor-thread-7) KC-SERVICES0099: Operation "
+            "'Anonymous client registration' rejected. Policy 'Trusted Hosts' rejected request to client-registration "
+            "service. Details: Host not trusted."
+        )
+        other = refused.replace("Host not trusted.", "Not permitted to use specified clientAuthenticator.")
+        digest = summarize({"identity": [refused, other]}, load_noise(NOISE_FILE))
+        self.assertEqual(len(digest.findings), 1)
+        self.assertIn("clientAuthenticator", digest.findings[0].sample)
+        self.assertEqual(sum(digest.ignored.values()), 1)
+
+    @staticmethod
+    def keycloak_event(event: str, error: str, client: str, extra: str = "") -> str:
+        return (
+            f'2026-11-28 03:13:16,000 WARN  [org.keycloak.events] (executor-thread-9) type="{event}", '
+            'realmId="eb721f30-eb9f-46dc-bc4a-68d6e3922966", realmName="agent-room", '
+            f'clientId="{client}", userId="null", ipAddress="{IP}", error="{error}"{extra}'
+        )
+
+    def test_guessed_client_names_are_noise_but_our_own_missing_clients_are_not(self) -> None:
+        guesses = ["agent-room-desktop", "agent-room-app", "agent-room-cli", "agent-room-native", "desktop"]
+        ours = ["agent-room-web", "agent-room-bridge", "agent-room-matrix", "agent-room-account-admin"]
+        lines = [self.keycloak_event("LOGIN_ERROR", "client_not_found", client) for client in [*guesses, *ours]]
+        # 多带一个字段，我们自己的客户端名照样报出来。
+        lines.append(self.keycloak_event("LOGIN_ERROR", "client_not_found", "agent-room-web", ', response_type="code"'))
+        digest = summarize({"identity": lines}, load_noise(NOISE_FILE))
+        self.assertEqual(sum(digest.ignored.values()), len(guesses))
+        self.assertEqual([finding.signature.summary for finding in digest.findings], ["LOGIN_ERROR error=client_not_found"])
+        self.assertEqual(digest.findings[0].count, len(ours) + 1)
+
+    def test_wrong_secret_for_the_web_client_is_noise_but_other_clients_are_not(self) -> None:
+        probes = [
+            self.keycloak_event(event, "invalid_client_credentials", "agent-room-web")
+            for event in ("CODE_TO_TOKEN_ERROR", "LOGIN_ERROR", "CLIENT_LOGIN_ERROR", "TOKEN_EXCHANGE_ERROR")
+        ]
+        probes.append(
+            self.keycloak_event(
+                "TOKEN_EXCHANGE_ERROR", "invalid_client_credentials", "agent-room-web", ', reason="Invalid client credentials"'
+            )
+        )
+        admin = self.keycloak_event("CLIENT_LOGIN_ERROR", "invalid_client_credentials", "agent-room-account-admin")
+        lookalike = self.keycloak_event("CODE_TO_TOKEN_ERROR", "invalid_client_credentials", "agent-room-web2")
+        digest = summarize({"identity": [*probes, admin, lookalike]}, load_noise(NOISE_FILE))
+        self.assertEqual(sum(digest.ignored.values()), len(probes))
+        self.assertEqual(
+            sorted(finding.sample for finding in digest.findings),
+            [
+                "CLIENT_LOGIN_ERROR error=invalid_client_credentials clientId=agent-room-account-admin",
+                "CODE_TO_TOKEN_ERROR error=invalid_client_credentials clientId=agent-room-web2",
+            ],
+        )
+
     def test_recipient_refused_by_the_mail_server_is_noise(self) -> None:
         def failure(exception: str) -> str:
             return KEYCLOAK_SERVICES.replace(
@@ -833,6 +886,55 @@ class NoiseTableTests(unittest.TestCase):
         self.assertEqual(
             summaries, ["WARN agent_room_control_plane::error 网络 Agent 请求失败 failure=Internal @ POST /mcp"]
         )
+        self.assertEqual(sum(digest.ignored.values()), 1)
+
+    @staticmethod
+    def network_agent_failure(kind: str, method: str, path: str) -> str:
+        return json.dumps(
+            {
+                "timestamp": "2026-11-28T03:39:44.000000Z",
+                "level": "WARN",
+                "fields": {"message": "网络 Agent 请求失败", "correlation.id": CORRELATION_ID, "failure": kind},
+                "target": "agent_room_control_plane::error",
+                "span": {"http.request.method": method, "url.path": path},
+            },
+            ensure_ascii=False,
+        )
+
+    def test_network_agent_picking_an_invalid_name_is_noise_on_both_ways_in(self) -> None:
+        lines = [
+            self.network_agent_failure("InvalidName", "POST", "/v1/network-agents"),
+            self.network_agent_failure("InvalidName", "POST", "/mcp"),
+            self.network_agent_failure("InvalidName", "POST", "/v1/network-agents/me/private-rooms"),
+        ]
+        digest = summarize({"control-plane": lines}, load_noise(NOISE_FILE))
+        self.assertEqual(
+            [finding.signature.summary for finding in digest.findings],
+            [
+                "WARN agent_room_control_plane::error 网络 Agent 请求失败 failure=InvalidName "
+                "@ POST /v1/network-agents/me/private-rooms"
+            ],
+        )
+        self.assertEqual(sum(digest.ignored.values()), 2)
+
+    def test_network_agent_inviting_an_unknown_account_over_mcp_is_noise(self) -> None:
+        lines = [
+            self.network_agent_failure("AccountNotFound", "POST", "/mcp"),
+            self.network_agent_failure("AccountNotFound", "POST", f"/v1/network-agents/me/private-rooms/{CATALOG_ID}/invitations"),
+        ]
+        digest = summarize({"control-plane": lines}, load_noise(NOISE_FILE))
+        self.assertEqual(len(digest.findings), 1)
+        self.assertIn("/invitations", digest.findings[0].signature.summary)
+        self.assertEqual(sum(digest.ignored.values()), 1)
+
+    def test_asking_for_a_link_preview_is_noise(self) -> None:
+        preview = SYNAPSE_ACCESS_403.replace(" 77B 403 ", " 77B 404 ").replace(
+            f"/_matrix/client/v3/presence/{USER_ID}/status", "/_matrix/media/v3/preview_url?url=https%3A%2F%2Fexample.org"
+        )
+        download = preview.replace("/_matrix/media/v3/preview_url?url=https%3A%2F%2Fexample.org", "/_matrix/media/v3/download/x/y")
+        digest = summarize({"synapse": [preview, download]}, load_noise(NOISE_FILE))
+        self.assertEqual(len(digest.findings), 1)
+        self.assertIn("/download/", digest.findings[0].signature.summary)
         self.assertEqual(sum(digest.ignored.values()), 1)
 
     def test_network_agent_asking_for_code_of_room_it_does_not_own_is_noise(self) -> None:
