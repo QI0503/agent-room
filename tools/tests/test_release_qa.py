@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -189,6 +190,35 @@ class ReleaseQaHelpers(unittest.TestCase):
             self.assertIn("task-then", decisions[0]["reason"])
             acceptance.apply_device(decisions[2])
             self.assertEqual(acceptance.character_task, "task-then")
+
+    def test_each_host_gets_only_its_own_task_and_the_character_gets_none(self):
+        leaked = {"CODEX_THREAD_ID": "runner-codex", "CURSOR_CONVERSATION_ID": "runner-cursor",
+                  "ANTIGRAVITY_CONVERSATION_ID": "runner-agy", "CLAUDE_CODE_SESSION_ID": "runner-claude",
+                  "AGENT_ROOM_DATA_ROOT": "x", "PATH": os.environ.get("PATH", "")}
+        acceptance = release_qa.Acceptance.__new__(release_qa.Acceptance)
+        acceptance.character_task = None
+        with mock.patch.dict(os.environ, leaked, clear=True):
+            for host_type, variable in (("codex", "CODEX_THREAD_ID"), ("cursor", "CURSOR_CONVERSATION_ID"),
+                                        ("antigravity", "ANTIGRAVITY_CONVERSATION_ID")):
+                acceptance.host_type, acceptance.host = host_type, {"taskId": "qa-task"}
+                env = acceptance.host_env()
+                self.assertEqual(env[variable], "qa-task")
+                others = set(release_qa.HOST_TASK_VARIABLES.values()) - {variable}
+                self.assertFalse(others & env.keys(), host_type)
+                self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)
+                self.assertNotIn("AGENT_ROOM_DATA_ROOT", env)
+                self.assertFalse(set(release_qa.HOST_TASK_VARIABLES.values()) & acceptance.character_env().keys())
+            self.assertEqual(release_qa.HOST_NAMES["cursor"], "Cursor")
+
+    def test_a_cursor_host_chat_must_have_reached_the_disk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            acceptance = release_qa.Acceptance.__new__(release_qa.Acceptance)
+            acceptance.host_type, acceptance.host = "cursor", {"taskId": "chat-id"}
+            with mock.patch.dict(os.environ, {"CURSOR_CONFIG_DIR": directory}):
+                with self.assertRaises(release_qa.ReleaseFailure):
+                    acceptance.ensure_host_session()
+                (Path(directory) / "chats" / "workspace-hash" / "chat-id").mkdir(parents=True)
+                acceptance.ensure_host_session()
 
     def test_a_fresh_character_is_remembered_unbound(self):
         with tempfile.TemporaryDirectory() as directory:

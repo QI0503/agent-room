@@ -90,7 +90,18 @@ WAITING = 20
 NEWLINE = chr(10)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 UUID7 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-HOST_NAMES = {"codex": "Codex", "claude_code": "Claude Code"}
+HOST_NAMES = {"codex": "Codex", "claude_code": "Claude Code", "cursor": "Cursor", "antigravity": "Antigravity"}
+# Where each host puts its own task ID for the commands it runs; the CLI binds a joining profile to the first one it
+# finds (`specs/background-reply-hosts/design.md`), so none may leak from the runner's own environment.
+HOST_TASK_VARIABLES = {"codex": "CODEX_THREAD_ID", "cursor": "CURSOR_CONVERSATION_ID",
+                       "antigravity": "ANTIGRAVITY_CONVERSATION_ID"}
+
+
+def clean_env() -> dict[str, str]:
+    """The runner's environment without Agent Room overrides or any host task's variables."""
+    task_variables = set(HOST_TASK_VARIABLES.values())
+    return {key: value for key, value in os.environ.items() if not key.startswith("AGENT_ROOM_")
+            and not key.upper().startswith("CLAUDE") and key.upper() not in task_variables}
 IDLE_OBSERVATION_SECONDS = 66
 # How long to wait for one host turn (doctor, or a QA message's reply): the receiver gives the host up to
 # 10 minutes (`HOST_TIME_LIMIT` in crates/agent-reception/src/host.rs), plus time to send and confirm the reply.
@@ -212,10 +223,10 @@ class Acceptance:
         return str(path)
 
     def host_env(self) -> dict[str, str]:
-        # Strip Agent Room overrides and any Claude Code session variables so the host child starts clean.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_ROOM_") and not k.upper().startswith("CLAUDE")}
-        if self.host_type == "codex":
-            env["CODEX_THREAD_ID"] = self.host["taskId"]
+        # Strip Agent Room overrides and every host's session variables so the host child starts clean.
+        env = clean_env()
+        if self.host_type in HOST_TASK_VARIABLES:
+            env[HOST_TASK_VARIABLES[self.host_type]] = self.host["taskId"]
         elif self.host.get("model"):
             env["ANTHROPIC_MODEL"] = self.host["model"]
         return env
@@ -226,7 +237,7 @@ class Acceptance:
         The CLI binds a profile to the host task it joins from (`CODEX_THREAD_ID`) and refuses it in any other
         task (`cli.profile.task_mismatch`). The runner is not that task, so its characters join unbound. One bound
         by an earlier runner (Alpha 64-66 with a Codex host) keeps its own task, recorded as `profileTaskId`."""
-        env = {key: value for key, value in self.host_env().items() if key != "CODEX_THREAD_ID"}
+        env = clean_env()
         if self.character_task:
             env["CODEX_THREAD_ID"] = self.character_task
         return env
@@ -363,7 +374,14 @@ class Acceptance:
             retire_device_credentials(previous)
 
     def ensure_host_session(self) -> None:
-        """The receiver resumes the recorded host task, so a Claude Code session must exist before any wake."""
+        """The receiver resumes the recorded host task, so it must exist before any wake."""
+        if self.host_type == "cursor":
+            # `create-chat` only hands out an ID; the chat reaches the disk with its first message, and the receiver
+            # refuses one that is not there (Cursor would silently start an empty chat under that ID).
+            chats = Path(os.environ.get("CURSOR_CONFIG_DIR") or Path.home() / ".cursor") / "chats"
+            if not any(chats.glob(f"*/{self.host['taskId']}")):
+                raise ReleaseFailure("Cursor 宿主对话还没说过话：先用验收目录里的 prime 脚本建好、说第一句。")
+            return
         if self.host_type != "claude_code":
             return
         task = self.host["taskId"]
@@ -838,8 +856,7 @@ class Acceptance:
     @staticmethod
     def run_installed(command: list[str], name: str, *, timeout: int = 60) -> Any:
         # Outside any host task, like the QA character: a profile joined inside one refuses every other task.
-        env = {key: value for key, value in os.environ.items() if not key.startswith("AGENT_ROOM_")
-               and not key.upper().startswith("CLAUDE") and key.upper() != "CODEX_THREAD_ID"}
+        env = clean_env()
         result = subprocess.run(command, env=env, capture_output=True, encoding="utf-8", timeout=timeout,
                                 creationflags=NO_WINDOW)
         envelope = json.loads(result.stdout)
