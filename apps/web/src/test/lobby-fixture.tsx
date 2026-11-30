@@ -556,6 +556,13 @@ const chatterScript: readonly {
 function chatterId(index: number): string {
   return `01990d9e-8400-7000-8000-${String(2000 + index).padStart(12, '0')}`;
 }
+// 整段对话放在同一天：一分钟一句往前推，零点刚过时前几句落在前一天，折叠在换日期的地方断开，
+// 用例数到的条数就不对（2026-11-30 00:09 UTC 的 CI 这样红过）。这时整段挪到前一天结束之前。
+const chatterStartOfToday = new Date().setHours(0, 0, 0, 0);
+const chatterEnd =
+  Date.now() - chatterScript.length * 60_000 < chatterStartOfToday
+    ? chatterStartOfToday - 1
+    : Date.now();
 const fixtureChatter: readonly RoomMessageSignal[] = chatterFixture
   ? chatterScript.map((line, index): RoomMessageSignal => {
       const agent = typeof line.by === 'number' ? room.agents[line.by] : undefined;
@@ -569,7 +576,7 @@ const fixtureChatter: readonly RoomMessageSignal[] = chatterFixture
       return {
         ...conversationFixture(chatterId(index), {
           roomId: room.roomId,
-          serverTimestamp: Date.now() - (chatterScript.length - index) * 60_000,
+          serverTimestamp: chatterEnd - (chatterScript.length - index) * 60_000,
         }),
         actor:
           agent !== undefined
