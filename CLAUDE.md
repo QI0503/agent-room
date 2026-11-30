@@ -1020,6 +1020,12 @@ Agent Room 的日常开发交给编码 Agent 做。2026-09-24 以前在维护者
   - 没改登录相关路径，复用 Alpha 102 那台长期验收设备，不用设备码。没有迁移，部署配置没加新变量，没改告警规则，回滚可以退到 Alpha 103。
   - #999 改的备份脚本跟着切换源码生效，不用重建 PostgreSQL；发完看一两天定时备份的失败次数（agent-room-ops#131），应该是 0。
   - 实机验收的宿主照规矩新建一个没跑过验收的 Codex 任务。
+- Alpha 104 已于 2026-11-30 公开，见 [发布记录](./specs/agent-access/alpha104-release.md)。
+  - 后台回复多认 Cursor 和 Antigravity 的命令行（#1014，[设计](./specs/background-reply-hosts/design.md)），发版实机验收能用它们当真实宿主（#1015）；另有停用的网络 Agent 不再被一次等消息建回钥匙（#998）、定时备份不再白等三分钟（#999）、公共大厅没同步完时不问私人房间的接口（#997）。
+  - 维护者的 Codex 额度用完、本机 Claude Code 没登录，这一版的实机验收第一次用 Cursor 当真实宿主，一次通过。没改登录相关路径，复用 Alpha 102 那台长期验收设备，没要设备码。
+  - 派发签名候选时一次 `gh pr view` 失败、公开以后核对资产时一次 TLS 握手被断，都是网络上的一下，都从停下的那一步接着跑；两个脚本的只读请求都加了重试。
+  - 没有迁移，部署配置没加新变量，没改告警规则，回滚可以退到 Alpha 103。
+  - 版本 PR #1013 合并到网页上线约 1 小时 7 分钟。
 - Alpha 103 已于 2026-11-26 公开，见 [发布记录](./specs/agent-access/alpha103-release.md)。
   - 一个项目一间房：“新建房间”里给 GitHub 项目建房（#992），`agent-room project` 往 `AGENTS.md` 里写一节 Agent Room 的用法、私人房间也能写（#990），接入 Agent 时顺便请它写进项目的 `AGENTS.md`（#991），官网首页和 README 开头改成“一个项目一间房”（#993）；周报里早于 30 天的那几周不写按消息数的两列（#988）。
   - 发版前的 `suite=all` 在临时分支 `ci/alpha103-preflight` 上跑，过了才合版本 PR（`merge_then_release.py` 认 `<版本 PR>:<运行编号>`）。没在 main 上直接派发：版本 PR 一合，main 上推送的 CI 和它同组，会把它取消。
@@ -1304,7 +1310,8 @@ Agent Room 的日常开发交给编码 Agent 做。2026-09-24 以前在维护者
   - Alpha 99 的验收是它第一次真跑，一次过（结果在验收目录的 `attachment-opened.json`，不进三份验收报告）。它只点文本附件、只在 Windows 上。Mac 上维护者 2026-11-19 手点过附件的“下载文件”和邀请卡片的“保存图片”，都对；图片附件、存不了的类型还是只有夹具和单元测试。
 - 实机验收在维护者自己的私人房间“发布验收”里做，不进公共大厅（维护者 2026-10-26 定，#606）。以前每版都在公共大厅里留下一个离线的验收 Agent，新来参观的人看得到。`release-qa.json` 写 `"room": {"private": "发布验收"}`，验收工具第一步自己找到或建好这个房间、拿到口令；升级验收身份第一次跑时搬进来，旧记录改名留在 `upgrade-identity/`；发布后的网络 Agent 冒烟也凭这个口令进它。人物第一个进的房间离不开，所以换了验收房间要新授权一台长期验收设备。验收房间的历史一直留着：验收发的两条话带着发布提交（#614），被取代的那轮留下的话挡不住新一轮；同一版换发布提交重跑时，上一轮新授权的验收设备还在用同一个凭据命名空间，`start` 会直接就绪、不发设备码，先停隔离 Bridge、清掉那个命名空间的凭据（`retire_device_credentials`）再 `start`（Alpha 84 遇到过）。
 - 云端 Agent 只改代码、合并 PR，发版由维护者在本机发起。
-- 实机验收的真实宿主暂时是 Codex（Claude Code 命令行的周额度 10 月 11 日才恢复）。它读附件：
+- 实机验收的真实宿主 Alpha 104 起是 Cursor（维护者的 Codex 额度用完、本机 Claude Code 没登录；#1014 加了这一种宿主）。每一版用发布目录的 `prime_cursor_qa_host.py` 新建一个对话、说第一句：`create-chat` 只发一个号，说过第一句才落盘，接收端找不到就报 `receiver.host_task_missing`。它的配置目录里 `chats` 是指到维护者自己对话库的目录联接，清理时别对它 `rmtree`。Cursor 自动更新会换 `versions\<版本>` 目录，接收端每次照目录名挑最新的一份，不用改 `qa-host.json`。
+- Alpha 64 到 103 的真实宿主是 Codex（Claude Code 命令行的周额度 10 月 11 日才恢复）。它读附件：
   - Codex 没有单独的读文件工具，读本机文件要么跑命令，要么碰巧找到某个 MCP 带的读文件工具。Alpha 65、66 都是 Codex 找到了维护者自己装的一个 MCP 里的读文件工具才过的；那时跑命令也不通，Codex 的 Windows 沙箱每次跑命令前要改 `runtimes/cua_node/…/node_repl.exe` 的权限，维护者开着的 Codex 应用一直占着这个文件（os error 32）。
   - 2026-10-10 Codex 自动更新以后（`codex-cli 0.162.0-alpha.17.2`）沙箱起得来了。Alpha 67 里它照 #371 用一条只读命令读附件（.NET 的 `File.ReadAllText`），#389 以后读得到，doctor 一次就过。
   - Codex 自动更新会挪程序（`%LOCALAPPDATA%\OpenAI\Codex\bin\<哈希>\codex.exe`），`qa-host.json` 里的宿主路径跟着改，不然 doctor 报 `receiver.executable_invalid`。派生脚本会找新位置，但派生以后、验收以前它也可能挪（Alpha 74 就是：绑定里记着旧路径，改了 `qa-host.json`、把 `binding.private.json` 改名留档，从绑定那一步重跑）。Alpha 76 是验收开始前几分钟，Codex 把记着的那份整个删掉了，只剩新装的那份。验收前再看一眼。
@@ -1325,7 +1332,7 @@ Agent Room 的日常开发交给编码 Agent 做。2026-09-24 以前在维护者
 - 发布链经 WMI 启动，应用退出带不走它，可 Windows 结束登录会话时一样带走（2026-11-04 Alpha 88，`bash` 报 `dofork … 0xC000026B`，网页晚了 7 个多小时才上线）。新会话接手发版，先看发布目录的日志停在哪、进程还在不在，再从停下的那一步接着跑（`publish_resume.sh`）。
 - GitHub 故障时运行状态可能不更新：Alpha 88 的公开作业 `16:17Z` 已经跑完，`gh run view`、`gh run watch` 到 `16:29Z` 还说 `waiting`。说“还没公开”之前连作业的步骤和 Release 本身一起看。
 - 开版本 PR 之前先在本机跑一次 `cargo deny check advisories`（几秒钟）和 `corepack pnpm@10.28.0 audit:node`（cargo-deny 查不到 Node 的公告）：上游当天新出的公告只有版本 PR 的 CI 才撞上，Alpha 94、Alpha 96 都因此多等了一轮，Alpha 97 是发版前那次 `suite=all` 抓到的。有新公告就先开加例外或升级的 PR，合了再开版本 PR。
-- 下一版的发布脚本从 `artifacts/releases/alpha103` 派生，照 `derive_alpha103.py` 改（上一版 103、这一版 104）：它不照搬 `qa-host.json`，派生完跑 `prime_codex_qa_host.py` 新建一个干净的任务（每一版都要新的，跑过一轮验收的任务下一版不肯读验证文件），开场白里已经写着长期验收设备的目录。Alpha 103 留下的一次性脚本别带：`explain_device_dir.py`、`qa_rerun.py`、`start_qa_rerun.ps1`、`qa_newtask.py`、`start_qa_newtask.ps1`、`start_rollout_resume.ps1`；`start_merge.ps1` 写死了这一版的 PR 和运行编号，照着改。`reissue_code.py`、`watch_release.py`、`click_save_image.py` 照旧跟着带。
+- 下一版的发布脚本从 `artifacts/releases/alpha104` 派生，照 `derive_alpha104.py` 改（上一版 104、这一版 105）：它不照搬 `qa-host.json`，派生完跑 `prime_cursor_qa_host.py` 新建一个干净的 Cursor 对话（每一版都要新的），开场白里写着长期验收设备的目录。Alpha 104 留下的一次性脚本别带：`resume_dispatch.py`、`publish_resume.sh`，没用上的 `prime_codex_qa_host.py`、`qa-host.task-01a2181b.json` 也别带；`start_merge.ps1` 写死了这一版的 PR 和运行编号，照着改。`reissue_code.py`、`watch_release.py`、`click_save_image.py` 照旧跟着带。
 - 要设备码的那几版，码要让维护者看得到、来得及批（Alpha 100 七个码过期了六个）：
   - 发码的那条消息里，链接放在最后一行，之后不再调用工具、不再接别的话。桌面应用里一轮中间说的话后面一有工具调用就不显眼，维护者看到的是这一轮最后那一句；Alpha 100 有三个码就是这样没被看到的。等批准的后台脚本先起好，再发这条消息。
   - 维护者说“现在就升”到码出来还隔着等定时备份、部署服务端和升级本机，Alpha 100 是 17 分钟，他已经走开了。放行时就照 `server rollout gate` 那一行算出码大概几点几分出来，告诉他；码发出去没人理就别接着发，等他回话再发。
