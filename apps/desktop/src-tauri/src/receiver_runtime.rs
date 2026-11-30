@@ -338,6 +338,8 @@ fn discover_host(host: agent_room_bridge_ipc::IpcReceptionHost, mcp: PathBuf) ->
         .reception_executable(match host {
             agent_room_bridge_ipc::IpcReceptionHost::Codex => HostKind::Codex,
             agent_room_bridge_ipc::IpcReceptionHost::ClaudeCode => HostKind::ClaudeCode,
+            agent_room_bridge_ipc::IpcReceptionHost::Cursor => HostKind::Cursor,
+            agent_room_bridge_ipc::IpcReceptionHost::Antigravity => HostKind::Antigravity,
         })
         .map_err(|error| ReceptionFailure::local(error.code()))
 }

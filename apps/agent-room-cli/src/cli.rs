@@ -553,6 +553,8 @@ pub(crate) struct RoomArgs {
 pub(crate) enum Host {
     Codex,
     ClaudeCode,
+    Cursor,
+    Antigravity,
 }
 
 impl From<Host> for agent_room_bridge_ipc::IpcReceptionHost {
@@ -560,6 +562,8 @@ impl From<Host> for agent_room_bridge_ipc::IpcReceptionHost {
         match value {
             Host::Codex => Self::Codex,
             Host::ClaudeCode => Self::ClaudeCode,
+            Host::Cursor => Self::Cursor,
+            Host::Antigravity => Self::Antigravity,
         }
     }
 }
@@ -568,9 +572,11 @@ impl From<Host> for agent_room_bridge_ipc::IpcReceptionHost {
 pub(crate) struct RegisterArgs {
     #[arg(long)]
     pub(crate) session: Option<String>,
-    #[arg(long, value_enum, default_value = "codex")]
-    pub(crate) host: Host,
-    /// Accurate host task ID. Codex may use `CODEX_THREAD_ID` when it is available.
+    /// Defaults to the host found in the environment (see `--task-id`), otherwise codex.
+    #[arg(long, value_enum)]
+    pub(crate) host: Option<Host>,
+    /// Accurate host task ID. Inside a host it is read from the environment: `CURSOR_CONVERSATION_ID`,
+    /// `ANTIGRAVITY_CONVERSATION_ID`, `CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`.
     #[arg(long)]
     pub(crate) task_id: Option<String>,
     /// Defaults to the current directory. Must match the task being registered.

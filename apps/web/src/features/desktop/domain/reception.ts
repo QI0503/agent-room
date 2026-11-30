@@ -92,7 +92,7 @@ export const receiverViewSchema = z
             automationGrantId: z.uuid(),
             host: z
               .object({
-                hostType: z.enum(['codex', 'claude_code']).optional(),
+                hostType: z.enum(['codex', 'claude_code', 'cursor', 'antigravity']).optional(),
                 taskId: z.uuid(),
                 executable: z.string(),
                 mcpExecutable: z.string(),

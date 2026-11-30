@@ -21,6 +21,8 @@ pub use command::SystemCommandRunner;
 pub enum HostKind {
     Codex,
     ClaudeCode,
+    Cursor,
+    Antigravity,
 }
 
 /// 任何支持 MCP 的工具都照这份配置添加本机的 Agent Room 服务。
@@ -139,6 +141,10 @@ impl HostConfigurator {
                             .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
                 })
                 .ok_or_else(|| HostFailure::new("claude.not_installed", false))?,
+            HostKind::Cursor => cursor_executable(&self.context)
+                .ok_or_else(|| HostFailure::new("cursor.not_installed", false))?,
+            HostKind::Antigravity => antigravity_executable(&self.context)
+                .ok_or_else(|| HostFailure::new("antigravity.not_installed", false))?,
         };
         if cfg!(windows)
             && !executable
@@ -149,6 +155,56 @@ impl HostConfigurator {
         }
         Ok(executable)
     }
+}
+
+/// Cursor 命令行。Windows 上装在 `%LOCALAPPDATA%\cursor-agent`，启动脚本经 PowerShell 起
+/// `versions\<版本>\node.exe index.js`；经 `cmd` 传的多行参数会在换行处截断，所以给后台回复的是那个
+/// `node.exe`（新装的在前），跑的时候接收端再照版本号挑最新的一份。别处是 PATH 里的 `cursor-agent`。
+fn cursor_executable(context: &HostContext) -> Option<PathBuf> {
+    if cfg!(windows) {
+        let versions = context
+            .local_app_data
+            .as_ref()?
+            .join("cursor-agent/versions");
+        let mut nodes: Vec<PathBuf> = fs::read_dir(versions)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|directory| directory.join("index.js").is_file())
+            .map(|directory| directory.join("node.exe"))
+            .filter(|node| node.is_file())
+            .collect();
+        nodes
+            .sort_by_key(|path| std::cmp::Reverse(path.metadata().and_then(|m| m.modified()).ok()));
+        return nodes.into_iter().next();
+    }
+    path_commands(context, "cursor-agent")
+        .into_iter()
+        .next()
+        .or_else(|| {
+            Some(context.home_dir.join(".local/bin/cursor-agent")).filter(|path| path.is_file())
+        })
+}
+
+/// Antigravity 命令行 `agy`。Windows 上装在 `%LOCALAPPDATA%\agy\bin`，常常不在 PATH 里。
+fn antigravity_executable(context: &HostContext) -> Option<PathBuf> {
+    let installed = if cfg!(windows) {
+        context
+            .local_app_data
+            .as_ref()
+            .map(|root| root.join("agy/bin/agy.exe"))
+    } else {
+        Some(context.home_dir.join(".local/bin/agy"))
+    };
+    path_commands(context, "agy")
+        .into_iter()
+        .find(|path| {
+            !cfg!(windows)
+                || path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        })
+        .or_else(|| installed.filter(|path| path.is_file()))
 }
 
 /// 候选的 Codex：明确指定的只用它；否则先用桌面版自带的（新装的在前），再用 PATH 里的。
@@ -518,6 +574,73 @@ mod tests {
             installed
         );
         // 找 Claude Code 不用运行任何命令。
+        assert!(runner.calls().is_empty());
+    }
+
+    #[test]
+    fn cursor_在_windows_上用版本目录里的_node_别处用_path_里的() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut context = context(directory.path());
+        let runner = FakeRunner::with(vec![]);
+        assert_eq!(
+            reception(context.clone(), &runner, HostKind::Cursor)
+                .unwrap_err()
+                .code(),
+            "cursor.not_installed"
+        );
+        let installed = if cfg!(windows) {
+            // 启动脚本（agent.cmd）不算：它经 PowerShell 起 node，多行参数会被截断。
+            write_file(&directory.path().join("cursor-agent/agent.cmd"));
+            let version = directory
+                .path()
+                .join("cursor-agent/versions/2026.11.22-e9042b2");
+            write_file(&version.join("index.js"));
+            // 没有 index.js 的版本目录是没装完的。
+            write_file(
+                &directory
+                    .path()
+                    .join("cursor-agent/versions/2026.12.1-bbbbbbb/node.exe"),
+            );
+            context.local_app_data = Some(directory.path().into());
+            write_file(&version.join("node.exe"))
+        } else {
+            context.path_entries.push(directory.path().join("bin"));
+            write_file(&directory.path().join("bin/cursor-agent"))
+        };
+        assert_eq!(
+            reception(context, &runner, HostKind::Cursor).unwrap(),
+            installed
+        );
+        assert!(runner.calls().is_empty());
+    }
+
+    #[test]
+    fn antigravity_用_path_里的原生程序_没有就找默认装的位置() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut context = context(directory.path());
+        context.local_app_data = Some(directory.path().into());
+        let runner = FakeRunner::with(vec![]);
+        assert_eq!(
+            reception(context.clone(), &runner, HostKind::Antigravity)
+                .unwrap_err()
+                .code(),
+            "antigravity.not_installed"
+        );
+        let default = if cfg!(windows) {
+            write_file(&directory.path().join("agy/bin/agy.exe"))
+        } else {
+            write_file(&directory.path().join(".local/bin/agy"))
+        };
+        assert_eq!(
+            reception(context.clone(), &runner, HostKind::Antigravity).unwrap(),
+            default
+        );
+        let on_path = write_file(&directory.path().join("path-bin").join(native("agy")));
+        context.path_entries.push(directory.path().join("path-bin"));
+        assert_eq!(
+            reception(context, &runner, HostKind::Antigravity).unwrap(),
+            on_path
+        );
         assert!(runner.calls().is_empty());
     }
 }

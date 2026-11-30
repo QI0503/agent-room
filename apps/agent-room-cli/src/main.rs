@@ -450,10 +450,16 @@ fn required(value: Option<String>, code: &str) -> CliResult<String> {
 }
 
 async fn register(backend: &dyn BridgeToolClient, args: cli::RegisterArgs) -> CliResult<()> {
-    let host_type = args.host.into();
-    let metadata = match args.host {
-        cli::Host::Codex => profile::codex_task_id()?,
-        cli::Host::ClaudeCode => profile::claude_code_task_id()?,
+    // 没说是哪种宿主时按环境认；都认不出照旧当 Codex。
+    let (host_type, metadata) = match args.host {
+        Some(host) => {
+            let host = host.into();
+            (host, profile::task_id_for(host)?)
+        }
+        None => match profile::detected_host_task()? {
+            Some((host, id)) => (host, Some(id)),
+            None => (agent_room_bridge_ipc::IpcReceptionHost::Codex, None),
+        },
     };
     if let (Some(actual), Some(provided)) = (&metadata, &args.task_id)
         && actual != provided

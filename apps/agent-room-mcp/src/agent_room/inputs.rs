@@ -670,12 +670,16 @@ pub enum ReceptionHostInput {
     #[default]
     Codex,
     ClaudeCode,
+    Cursor,
+    Antigravity,
 }
 impl From<ReceptionHostInput> for agent_room_bridge_ipc::IpcReceptionHost {
     fn from(value: ReceptionHostInput) -> Self {
         match value {
             ReceptionHostInput::Codex => Self::Codex,
             ReceptionHostInput::ClaudeCode => Self::ClaudeCode,
+            ReceptionHostInput::Cursor => Self::Cursor,
+            ReceptionHostInput::Antigravity => Self::Antigravity,
         }
     }
 }

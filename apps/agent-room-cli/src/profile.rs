@@ -1,6 +1,8 @@
 //! Task-local identity and acknowledged inbox progress. No login or Matrix secrets are stored here.
 use crate::output::{CliFailure as Failure, CliResult as Result};
-use agent_room_bridge_ipc::{IpcMethod, IpcOpenHostSessionRequest, limits::SESSION_ROOMS};
+use agent_room_bridge_ipc::{
+    IpcMethod, IpcOpenHostSessionRequest, IpcReceptionHost, limits::SESSION_ROOMS,
+};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -488,21 +490,41 @@ fn validate_key(key: &str) -> Result<()> {
     .map_err(|_| Failure::validation("cli.profile.id_invalid"))
 }
 
-pub(crate) fn codex_task_id() -> Result<Option<String>> {
-    task_id_from("CODEX_THREAD_ID")
+/// 每种宿主把自己的任务标识放在哪个环境变量里，后台回复恢复任务用的正是它：Codex 的 `CODEX_THREAD_ID`，
+/// Claude Code 的会话 ID（`claude --resume`），Cursor 和 Antigravity 给自己跑的命令设的对话号
+/// （`--resume`、`--conversation`）。
+///
+/// 后两个在前：它们是宿主给这一条命令设的，最贴近。从 Claude Code 的终端里起的 Cursor，跑的命令里
+/// 两个都有，这时任务是 Cursor 的（`specs/background-reply-hosts/design.md`）。
+const HOST_TASK_VARIABLES: [(IpcReceptionHost, &str); 4] = [
+    (IpcReceptionHost::Cursor, "CURSOR_CONVERSATION_ID"),
+    (IpcReceptionHost::Antigravity, "ANTIGRAVITY_CONVERSATION_ID"),
+    (IpcReceptionHost::Codex, "CODEX_THREAD_ID"),
+    (IpcReceptionHost::ClaudeCode, "CLAUDE_CODE_SESSION_ID"),
+];
+
+/// 这种宿主在环境里给的任务标识。
+pub(crate) fn task_id_for(host: IpcReceptionHost) -> Result<Option<String>> {
+    let (_, variable) = HOST_TASK_VARIABLES
+        .iter()
+        .find(|(kind, _)| *kind == host)
+        .ok_or_else(|| Failure::validation("cli.host_invalid"))?;
+    task_id_from(variable)
 }
 
-/// Claude Code 把会话 ID 传给子进程；`claude --resume` 用的正是它，所以它就是接待要的任务 ID。
-pub(crate) fn claude_code_task_id() -> Result<Option<String>> {
-    task_id_from("CLAUDE_CODE_SESSION_ID")
+/// 环境里认得出的宿主和它的任务标识，最贴近的那个。
+pub(crate) fn detected_host_task() -> Result<Option<(IpcReceptionHost, String)>> {
+    for (host, variable) in HOST_TASK_VARIABLES {
+        if let Some(id) = task_id_from(variable)? {
+            return Ok(Some((host, id)));
+        }
+    }
+    Ok(None)
 }
 
 /// 当前宿主任务的标识，用来把身份绑定到任务；没有已知宿主时为空。
 pub(crate) fn host_task_id() -> Result<Option<String>> {
-    match codex_task_id()? {
-        Some(id) => Ok(Some(id)),
-        None => claude_code_task_id(),
-    }
+    Ok(detected_host_task()?.map(|(_, id)| id))
 }
 
 /// Agent 没给自己起名时的默认显示名：`Agent` 加工作目录名，例如 `Agent · agent-room`。

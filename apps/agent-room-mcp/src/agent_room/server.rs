@@ -619,7 +619,7 @@ impl AgentRoomMcpServer {
     /// Offer this exact host task for desktop reception; this grants no execution permission.
     #[tool(
         name = "agent_room_register_reception",
-        description = "When the user asks for background replies, registers the exact taskId of the current Codex or Claude Code task, its hostType (codex or claude_code) and the absolute working directory workspace. Codex may omit taskId: the tool uses the threadId the host passes; without that metadata you must give the exact ID, never guess or pick the latest task. After registering, the person still has to choose a grant and turn it on in the desktop app; this tool itself never wakes the task or grants anything.",
+        description = "When the user asks for background replies, registers the exact taskId of the current Codex, Claude Code, Cursor or Antigravity task, its hostType (codex, claude_code, cursor or antigravity) and the absolute working directory workspace. Codex may omit taskId: the tool uses the threadId the host passes; the others may omit it when this server's environment has CLAUDE_CODE_SESSION_ID, CURSOR_CONVERSATION_ID or ANTIGRAVITY_CONVERSATION_ID; otherwise you must give the exact ID, never guess or pick the latest task. After registering, the person still has to choose a grant and turn it on in the desktop app; this tool itself never wakes the task or grants anything.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -633,16 +633,26 @@ impl AgentRoomMcpServer {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> CallToolResult {
         let host_type = input.host_type.into();
+        // 宿主放在环境里的任务标识：没设或是空的为 `None`，设了却不是规范的 UUID 为 `Some(None)`。
+        let environment_task = |variable: &str| {
+            std::env::var(variable)
+                .ok()
+                .filter(|id| !id.is_empty())
+                .map(|id| is_canonical_task_id(&id).then_some(id))
+        };
         let discovered_task = match host_type {
             agent_room_bridge_ipc::IpcReceptionHost::Codex => context
                 .meta
                 .get("threadId")
                 .map(|metadata| metadata.as_str().map(str::to_owned)),
             agent_room_bridge_ipc::IpcReceptionHost::ClaudeCode => {
-                std::env::var("CLAUDE_CODE_SESSION_ID")
-                    .ok()
-                    .filter(|id| !id.is_empty())
-                    .map(|id| is_canonical_task_id(&id).then_some(id))
+                environment_task("CLAUDE_CODE_SESSION_ID")
+            }
+            agent_room_bridge_ipc::IpcReceptionHost::Cursor => {
+                environment_task("CURSOR_CONVERSATION_ID")
+            }
+            agent_room_bridge_ipc::IpcReceptionHost::Antigravity => {
+                environment_task("ANTIGRAVITY_CONVERSATION_ID")
             }
         };
         let task_id = if let Some(discovered) = discovered_task {
@@ -1276,7 +1286,7 @@ fn validate_display_name(display_name: Option<&str>) -> Result<(), CallToolResul
 fn reception_binding_failure(code: &str) -> CallToolResult {
     CallToolResult::structured_error(
         json!({"code":code,"category":"validation","retryable":false,
-        "message":"The exact ID of the current host task is needed; for Codex the call's threadId metadata comes first, and a different task ID is refused."}),
+        "message":"The exact ID of the current host task is needed; the host's own ID (the call's threadId metadata for Codex, the environment for the others) comes first, and a different task ID is refused."}),
     )
 }
 

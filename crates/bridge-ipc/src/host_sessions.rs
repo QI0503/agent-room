@@ -228,12 +228,18 @@ pub struct IpcRegisterReceptionRequest {
     pub task_id: String,
     pub workspace: String,
 }
+/// 后台回复能恢复哪种宿主的任务（`specs/background-reply-hosts/design.md`）。
+///
+/// 只出现在登记请求和给桌面壳的诊断里：旧版客户端不发后加的值，桌面壳和 Bridge 同一个安装包，
+/// 所以加值不升 IPC 版本。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcReceptionHost {
     #[default]
     Codex,
     ClaudeCode,
+    Cursor,
+    Antigravity,
 }
 impl IpcRegisterReceptionRequest {
     pub(crate) fn validate(&self) -> Result<(), IpcMethodValidationFailure> {

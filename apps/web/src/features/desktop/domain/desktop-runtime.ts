@@ -203,7 +203,7 @@ export const hostSessionDiagnosticsSchema = z
           .object({
             taskId: z.uuid(),
             workspace: z.string().max(4096),
-            hostType: z.enum(['codex', 'claude_code']).optional(),
+            hostType: z.enum(['codex', 'claude_code', 'cursor', 'antigravity']).optional(),
           })
           .strict(),
         roomId: z.string(),

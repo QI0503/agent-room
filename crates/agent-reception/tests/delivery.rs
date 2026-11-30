@@ -26,6 +26,8 @@ struct Bridge {
     sent: Arc<Mutex<Vec<IpcSendMessageRequest>>>,
     /// 在 Bridge 上确认过的位置。
     acks: Arc<Mutex<Vec<String>>>,
+    /// 接收端替宿主打开过的内容。
+    opened: Arc<Mutex<Vec<String>>>,
 }
 impl Bridge {
     fn acknowledge(&self, event_id: String) -> IpcResponse {
@@ -79,6 +81,46 @@ impl Bridge {
                 .cloned()
                 .collect(),
             more: Vec::new(),
+        }
+    }
+
+    fn host_session(&self, state: IpcHostSessionState) -> IpcResponse {
+        IpcResponse::HostSession {
+            session: IpcHostSessionSummary {
+                session_id: self.identity.clone(),
+                state,
+                agent_id: Some(self.identity.clone()),
+                error_code: None,
+            },
+        }
+    }
+
+    /// 打开一条带附件的消息：和真的 Bridge 一样给出校验过的下载。
+    fn open(&self, request: &IpcOpenContentRequest) -> IpcResponse {
+        assert_eq!(
+            request.room_id.as_deref(),
+            Some(self.source.room_id.as_str())
+        );
+        self.opened.lock().unwrap().push(request.content_id.clone());
+        let before = self.before.lock().unwrap();
+        let message = before
+            .iter()
+            .chain([&self.source])
+            .find(|message| message.content.content_id == request.content_id)
+            .expect("只打开这一批里的消息");
+        let name = message
+            .conversation
+            .as_ref()
+            .and_then(|chat| chat.attachment_name.clone())
+            .expect("只打开带附件的消息");
+        IpcResponse::OpenedContent {
+            content: serde_json::from_value(json!({
+                "content": message.content, "sourceRoomId": message.room_id,
+                "sourceEventId": message.event_id, "sourceActor": message.actor,
+                "riskFlags": [], "body": "",
+                "attachment": {"name": name, "localPath": format!("/attachments/{name}"), "byteLength": 3},
+            }))
+            .unwrap(),
         }
     }
 
@@ -199,22 +241,8 @@ impl BridgeToolClient for Bridge {
                         },
                     }
                 }
-                IpcMethod::OpenHostSession(_) => IpcResponse::HostSession {
-                    session: IpcHostSessionSummary {
-                        session_id: self.identity.clone(),
-                        state: IpcHostSessionState::Ready,
-                        agent_id: Some(self.identity.clone()),
-                        error_code: None,
-                    },
-                },
-                IpcMethod::CloseHostSession(_) => IpcResponse::HostSession {
-                    session: IpcHostSessionSummary {
-                        session_id: self.identity.clone(),
-                        state: IpcHostSessionState::Closed,
-                        agent_id: Some(self.identity.clone()),
-                        error_code: None,
-                    },
-                },
+                IpcMethod::OpenHostSession(_) => self.host_session(IpcHostSessionState::Ready),
+                IpcMethod::CloseHostSession(_) => self.host_session(IpcHostSessionState::Closed),
                 IpcMethod::GetSelf => IpcResponse::SelfSummary {
                     summary: IpcSelfSummary {
                         owner: None,
@@ -233,6 +261,7 @@ impl BridgeToolClient for Bridge {
                     },
                 },
                 IpcMethod::ListRooms => self.rooms(),
+                IpcMethod::OpenContent(request) => self.open(&request),
                 IpcMethod::GetMessages(request) => self.lookup(&request.ids),
                 IpcMethod::AckInbox(request) => self.acknowledge(request.id),
                 IpcMethod::ReadInbox(request) | IpcMethod::WaitInbox(request) => {
@@ -277,6 +306,8 @@ struct Host {
     batches: Mutex<Vec<usize>>,
     /// 交给宿主的每条消息的正文。
     texts: Mutex<Vec<String>>,
+    /// 接收端替宿主先打开的附件。
+    attachments: Mutex<Vec<SuppliedAttachment>>,
 }
 impl Host {
     fn new(bridge: &Bridge, outcome: Reply) -> Self {
@@ -286,6 +317,7 @@ impl Host {
             calls: AtomicUsize::new(0),
             batches: Mutex::new(Vec::new()),
             texts: Mutex::new(Vec::new()),
+            attachments: Mutex::new(Vec::new()),
         }
     }
 }
@@ -294,6 +326,10 @@ impl HostRunner for Host {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::Relaxed);
             self.batches.lock().unwrap().push(delivery.messages.len());
+            self.attachments
+                .lock()
+                .unwrap()
+                .extend_from_slice(delivery.attachments);
             self.texts.lock().unwrap().extend(
                 delivery
                     .messages
@@ -332,11 +368,19 @@ fn setup() -> (tempfile::TempDir, ReceiverBinding, Bridge) {
 fn setup_with(
     edit: impl FnOnce(&mut IpcMessagePreviewSummary),
 ) -> (tempfile::TempDir, ReceiverBinding, Bridge) {
+    setup_for("codex", edit)
+}
+
+/// 登记的是哪种宿主。
+fn setup_for(
+    host_type: &str,
+    edit: impl FnOnce(&mut IpcMessagePreviewSummary),
+) -> (tempfile::TempDir, ReceiverBinding, Bridge) {
     let root = tempfile::tempdir().unwrap();
     let id = uuid::Uuid::now_v7().to_string();
     let binding: ReceiverBinding = serde_json::from_value(json!({
         "session":{"sessionKey":id,"displayName":"Receiver"}, "policy":{"roomId":"!room:test","allowedPrincipalId":id},
-        "automationGrantId":id, "host":{"taskId":id,"executable":std::env::current_exe().unwrap(),"mcpExecutable":std::env::current_exe().unwrap(),"workspace":root.path()},
+        "automationGrantId":id, "host":{"hostType":host_type,"taskId":id,"executable":std::env::current_exe().unwrap(),"mcpExecutable":std::env::current_exe().unwrap(),"workspace":root.path()},
         "start":{"mode":"beginning"}
     })).unwrap();
     let source = serde_json::from_value(json!({
@@ -366,6 +410,7 @@ fn setup_with(
             outcome: Arc::new(Mutex::new(Reply::Valid)),
             sent: Arc::default(),
             acks: Arc::default(),
+            opened: Arc::default(),
         },
     )
 }
@@ -916,5 +961,54 @@ async fn 长消息交给宿主之前换回全文_取不回来就给开头() {
         let texts = host.texts.lock().unwrap();
         assert_eq!(texts.len(), 1);
         assert_eq!(texts[0].chars().count(), expected, "取到全文：{found}");
+    }
+}
+
+/// 拿不到 Agent Room 工具的宿主（Cursor、Antigravity）由接收端先打开附件，按先后交给它；
+/// 有工具的宿主照旧自己打开（`specs/background-reply-hosts/design.md`）。
+#[tokio::test(start_paused = true)]
+async fn hosts_without_tools_get_the_batch_attachments_opened() {
+    for (host_type, supplied) in [("cursor", true), ("antigravity", true), ("codex", false)] {
+        let (root, binding, bridge) = setup_for(host_type, |source| {
+            source.conversation.as_mut().unwrap().attachment_name = Some("new.txt".into());
+        });
+        let mut earlier = bridge.source.clone();
+        earlier.message_id = uuid::Uuid::now_v7().to_string();
+        earlier.event_id = "$earlier".into();
+        earlier.content.content_id = uuid::Uuid::now_v7().to_string();
+        earlier.conversation.as_mut().unwrap().attachment_name = Some("old.txt".into());
+        let mut plain = earlier.clone();
+        plain.message_id = uuid::Uuid::now_v7().to_string();
+        plain.event_id = "$plain".into();
+        plain.content.content_id = uuid::Uuid::now_v7().to_string();
+        plain.conversation.as_mut().unwrap().attachment_name = None;
+        *bridge.before.lock().unwrap() = vec![earlier.clone(), plain];
+        let host = Host::new(&bridge, Reply::Valid);
+        receive(root.path(), &binding, &bridge, &host, ReceiverMode::Listen)
+            .await
+            .unwrap();
+        let attachments = host.attachments.lock().unwrap().clone();
+        if supplied {
+            assert_eq!(
+                attachments,
+                vec![
+                    SuppliedAttachment {
+                        message_id: earlier.message_id.clone(),
+                        name: "old.txt".into(),
+                        local_path: "/attachments/old.txt".into(),
+                    },
+                    SuppliedAttachment {
+                        message_id: bridge.source.message_id.clone(),
+                        name: "new.txt".into(),
+                        local_path: "/attachments/new.txt".into(),
+                    },
+                ],
+                "{host_type}"
+            );
+            assert_eq!(bridge.opened.lock().unwrap().len(), 2, "{host_type}");
+        } else {
+            assert!(attachments.is_empty());
+            assert!(bridge.opened.lock().unwrap().is_empty());
+        }
     }
 }

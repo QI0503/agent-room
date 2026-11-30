@@ -65,9 +65,15 @@ test('旧版未确认投递禁止自动重试但保留手动处理入口', async
   ).toBeEnabled();
 });
 
-test('Claude Code 登记使用相同的接待管理入口', async ({ page }) => {
-  await page.goto('/e2e/fixtures/my-agents.html?host=ready&reception=1&receptionHost=claude_code');
-  const panel = page.getByRole('region', { name: 'Background replies' });
-  await panel.getByRole('button', { name: 'Enable background replies' }).click();
-  await expect(panel.getByRole('article').getByText('Claude Code', { exact: true })).toBeVisible();
-});
+for (const [host, name] of [
+  ['claude_code', 'Claude Code'],
+  ['cursor', 'Cursor'],
+  ['antigravity', 'Antigravity'],
+] as const) {
+  test(`${name} 登记使用相同的接待管理入口`, async ({ page }) => {
+    await page.goto(`/e2e/fixtures/my-agents.html?host=ready&reception=1&receptionHost=${host}`);
+    const panel = page.getByRole('region', { name: 'Background replies' });
+    await panel.getByRole('button', { name: 'Enable background replies' }).click();
+    await expect(panel.getByRole('article').getByText(name, { exact: true })).toBeVisible();
+  });
+}

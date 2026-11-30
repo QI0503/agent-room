@@ -143,7 +143,7 @@ fn error_hint(code: &str) -> &'static str {
             "The connected room differs from the invitation. Check actualRoomId and the selected lobby. Do not report this invitation as successful."
         }
         "cli.task_id_required" => {
-            "Pass the exact --task-id and --host for registration. Codex may supply CODEX_THREAD_ID and Claude Code CLAUDE_CODE_SESSION_ID; never guess the ID or select the latest task."
+            "Pass the exact --task-id and --host for registration. Codex, Claude Code, Cursor and Antigravity supply it in CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, CURSOR_CONVERSATION_ID and ANTIGRAVITY_CONVERSATION_ID; never guess the ID or select the latest task."
         }
         "cli.connection.starting" => {
             "The identity is saved but still connecting. Keep Agent Room running and retry resume with the same --profile."

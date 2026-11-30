@@ -13,7 +13,11 @@ export function receptionFixture(
   instanceId: string,
 ) {
   const params = new URLSearchParams(location.search);
-  const hostType = params.get('receptionHost') === 'claude_code' ? 'claude_code' : 'codex';
+  const requestedHost = params.get('receptionHost');
+  const hostType =
+    requestedHost === 'claude_code' || requestedHost === 'cursor' || requestedHost === 'antigravity'
+      ? requestedHost
+      : 'codex';
   const grant = automationGrantSchema.parse({
     agentId,
     agentInstanceId: null,

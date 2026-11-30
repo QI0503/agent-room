@@ -9,8 +9,8 @@ use agent_room_agent_client::{
 };
 use agent_room_bridge_ipc::{
     IpcAckInboxRequest, IpcActorSummary, IpcBridgeState, IpcCloseHostSessionRequest,
-    IpcGetMessagesRequest, IpcHostSessionState, IpcMessagePreviewSummary, IpcMethod, IpcResponse,
-    IpcRoomKind, IpcSelfSummary, limits,
+    IpcGetMessagesRequest, IpcHostSessionState, IpcMessagePreviewSummary, IpcMethod,
+    IpcOpenContentRequest, IpcResponse, IpcRoomKind, IpcSelfSummary, limits,
 };
 use std::{path::Path, time::Duration};
 
@@ -332,6 +332,54 @@ async fn with_full_text(
     messages
 }
 
+/// 一批里最多替宿主先打开几个附件：最新的几个，免得一批带很多附件时下载拖慢这一轮。
+const SUPPLIED_ATTACHMENTS: usize = 5;
+
+/// 替拿不到 Agent Room 工具的宿主（[`crate::supplies_attachments`]）先打开这一批里的附件，和宿主自己调
+/// `agent_room_open_content` 是同一个请求：校验过的下载放在附件目录里。打不开的不写，提示里让宿主照实说。
+async fn open_attachments(
+    backend: &dyn BridgeToolClient,
+    session_id: &str,
+    messages: &[IpcMessagePreviewSummary],
+) -> Vec<crate::SuppliedAttachment> {
+    let mut supplied = Vec::new();
+    for message in messages.iter().rev() {
+        if supplied.len() == SUPPLIED_ATTACHMENTS {
+            break;
+        }
+        if message
+            .conversation
+            .as_ref()
+            .and_then(|chat| chat.attachment_name.as_ref())
+            .is_none()
+        {
+            continue;
+        }
+        let opened = call(
+            backend,
+            scoped(
+                session_id,
+                IpcMethod::OpenContent(IpcOpenContentRequest {
+                    room_id: Some(message.room_id.clone()),
+                    content_id: message.content.content_id.clone(),
+                }),
+            ),
+        )
+        .await;
+        if let Ok(IpcResponse::OpenedContent { content }) = opened
+            && let Some(attachment) = content.attachment
+        {
+            supplied.push(crate::SuppliedAttachment {
+                message_id: message.message_id.clone(),
+                name: attachment.name,
+                local_path: attachment.local_path,
+            });
+        }
+    }
+    supplied.reverse();
+    supplied
+}
+
 async fn deliver(
     context: &ReceiverContext<'_>,
     store: &ReceiverStore,
@@ -359,6 +407,11 @@ async fn deliver(
     change_stage(state, store, DeliveryStage::Running)?;
     emit_delivery(context, state)?;
     let messages = with_full_text(context.backend, session_id, &batch.previews).await;
+    let attachments = if crate::supplies_attachments(state.binding.host.host_type) {
+        open_attachments(context.backend, session_id, &messages).await
+    } else {
+        Vec::new()
+    };
     let host = context
         .host
         .resume(crate::HostDelivery {
@@ -372,6 +425,7 @@ async fn deliver(
             reply_to: &record.message_id,
             skipped: batch.skipped,
             gaps: &batch.gaps,
+            attachments: &attachments,
         })
         .await;
     let sent = match host {

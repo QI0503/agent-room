@@ -26,6 +26,14 @@ import { ReceptionOwnershipPanel, receptionOwnershipQueryKeys } from './receptio
 
 const unavailable = () => err({ code: 'receiver.unavailable', retryable: false });
 
+/** 后台回复恢复的是哪家宿主的任务：程序名照它们自己的叫法写，不翻译。 */
+const hostNames = {
+  codex: 'Codex',
+  claude_code: 'Claude Code',
+  cursor: 'Cursor',
+  antigravity: 'Antigravity',
+} as const;
+
 export function ReceptionPanel({
   agentId,
   roomId,
@@ -349,9 +357,7 @@ export function ReceptionCard({
         <span className="reception-chip" data-tone={status} role="status">
           {t(`reception.${status}`)}
         </span>
-        <span className="reception-card__meta">
-          {binding.host.hostType === 'claude_code' ? 'Claude Code' : 'Codex'}
-        </span>
+        <span className="reception-card__meta">{hostNames[binding.host.hostType ?? 'codex']}</span>
       </div>
       <p className="reception-card__path">{binding.host.workspace}</p>
       {error ? (

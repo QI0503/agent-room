@@ -1,6 +1,8 @@
 //! Durable, ordered reception shared by the desktop and CLI.
+mod antigravity;
 mod claude;
 mod codex;
+mod cursor;
 mod error;
 mod execution;
 mod host;
@@ -10,7 +12,9 @@ mod reply;
 mod runtime;
 mod store;
 pub use error::{ReceptionFailure, ReceptionResult};
-pub use host::{HostBinding, HostContractReport, verify_host_contract};
+pub use host::{
+    HostBinding, HostContractReport, SuppliedAttachment, supplies_attachments, verify_host_contract,
+};
 pub use model::*;
 pub use reply::HostReply;
 pub use runtime::{ReceiverContext, ReceiverMode, run};
@@ -67,6 +71,8 @@ pub struct HostDelivery<'a> {
     pub skipped: usize,
     /// 这一批前面补不回来的几段：同步时一次来得太多，往回补到上限还没接上。
     pub gaps: &'a [agent_room_bridge_ipc::IpcTimelineGap],
+    /// 接收端替拿不到 Agent Room 工具的宿主先打开的附件（[`supplies_attachments`]）；别的宿主是空的。
+    pub attachments: &'a [SuppliedAttachment],
 }
 pub struct NativeHost;
 impl HostRunner for NativeHost {

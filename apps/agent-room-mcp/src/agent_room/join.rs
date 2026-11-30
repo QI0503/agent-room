@@ -353,12 +353,22 @@ fn write_replace(directory: &Path, path: &Path, bytes: &[u8]) -> std::io::Result
     Ok(())
 }
 
-/// 当前宿主任务的标识：Codex 在调用元数据里传 threadId，Claude Code 把会话 ID 放进环境。
+/// 环境里放着宿主任务标识的变量，最贴近的在前：Cursor 和 Antigravity 给自己起的进程设对话号，
+/// Claude Code 放会话 ID（`specs/background-reply-hosts/design.md`）。Codex 在调用元数据里传 threadId。
+pub(crate) const HOST_TASK_VARIABLES: [&str; 3] = [
+    "CURSOR_CONVERSATION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+];
+
+/// 当前宿主任务的标识：Codex 在调用元数据里传 threadId，别的宿主放进环境（[`HOST_TASK_VARIABLES`]）。
 /// 只接受规范的非零 UUID，避免把任意字符串当成文件名。
 pub(crate) fn host_task_id(metadata_thread: Option<&Value>) -> Option<String> {
     let candidate = match metadata_thread {
         Some(value) => value.as_str().map(str::to_owned),
-        None => std::env::var("CLAUDE_CODE_SESSION_ID").ok(),
+        None => HOST_TASK_VARIABLES
+            .iter()
+            .find_map(|name| std::env::var(name).ok().filter(|id| !id.is_empty())),
     };
     candidate.filter(|id| is_canonical_task_id(id))
 }
