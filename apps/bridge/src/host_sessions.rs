@@ -249,6 +249,7 @@ impl HostSession {
                 room_catalog_id: summary.room_catalog_id,
                 instance_id: summary.instance_id,
             };
+            let reception_host = offer.task.host_type;
             {
                 let mut evidence = self.evidence.lock().await;
                 if evidence
@@ -263,6 +264,7 @@ impl HostSession {
                 }
                 evidence.reception_offer = Some(offer);
             }
+            handler.note_reception_host(reception_host).await;
             return Ok(IpcResponse::HostSession {
                 session: self.summary().await,
             });

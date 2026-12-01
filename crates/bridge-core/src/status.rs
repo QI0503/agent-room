@@ -24,6 +24,7 @@ use crate::ports::{
     AgentStatusStatePublisher, BridgeCredentialFailure, DeviceSigningIdentity,
     StatusEventIdentifierFactory,
 };
+use crate::presence::{AgentQuotaSummary, same_quota_content};
 
 const STATUS_EVENT_TYPE: &str = "io.github.rainyflash.agentroom.agent.status.v1";
 /// 正在等待时，上一条的 `waitingUntil` 剩不到这么久就续发一条。通常续租会先到，这只是保底。
@@ -62,6 +63,7 @@ pub struct AgentStatusIntent {
     details: Option<AgentStatusDetails>,
     last_polled_at: Option<UtcMillis>,
     waiting: bool,
+    quota: Option<AgentQuotaSummary>,
 }
 
 impl AgentStatusIntent {
@@ -71,7 +73,18 @@ impl AgentStatusIntent {
             details,
             last_polled_at: None,
             waiting: false,
+            quota: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_quota(mut self, quota: Option<AgentQuotaSummary>) -> Self {
+        self.quota = quota;
+        self
+    }
+
+    pub const fn quota(&self) -> Option<&AgentQuotaSummary> {
+        self.quota.as_ref()
     }
 
     #[must_use]
@@ -256,6 +269,7 @@ struct PublishedRoomStatus {
     last_polled_at: Option<UtcMillis>,
     /// 上一条带的 `waitingUntil`；那时没在等待则为空。
     waiting_until: Option<UtcMillis>,
+    quota: Option<AgentQuotaSummary>,
 }
 
 impl PublishedRoomStatus {
@@ -271,7 +285,8 @@ impl PublishedRoomStatus {
                 self.last_polled_at
                     .is_none_or(|old| polled.value() - old.value() >= POLL_REPORT_INTERVAL_MS)
             });
-        now >= self.renew_at || waiting_changed || waiting_lapsing || polled_later
+        let quota_changed = !same_quota_content(self.quota.as_ref(), intent.quota.as_ref());
+        now >= self.renew_at || waiting_changed || waiting_lapsing || polled_later || quota_changed
     }
 }
 
@@ -357,7 +372,8 @@ impl AgentStatusPublicationService {
         )
         .map_err(|_| StatusPublicationFailure::new(StatusPublicationFailureKind::InvalidIntent))?;
         let waiting = intent.waiting.then(|| waiting_window(now)).transpose()?;
-        let event = self.state_event(&lease, intent.last_polled_at, waiting)?;
+        let quota = intent.quota.as_ref();
+        let event = self.state_event(&lease, intent.last_polled_at, waiting, quota)?;
         let event_id = self
             .publisher
             .publish(target.room_id(), &event)
@@ -376,6 +392,7 @@ impl AgentStatusPublicationService {
                 lease_expires_at: lease.expires_at(),
                 last_polled_at: intent.last_polled_at,
                 waiting_until: waiting.map(|window| window.waiting_until),
+                quota: intent.quota.clone(),
             },
         );
         Ok(StatusPublicationOutcome::Published {
@@ -397,6 +414,19 @@ impl AgentStatusPublicationService {
         &self,
         target: &AgentStatusRoomTarget,
     ) -> StatusPublicationResult<MatrixEventId> {
+        self.publish_card_with_quota(target, None).await
+    }
+
+    /// 写一张带可选额度摘要的名片（`liveness: "presence"`）。
+    ///
+    /// # Errors
+    ///
+    /// 标识、签名、序列化或 Matrix 发布失败时返回稳定错误。
+    pub async fn publish_card_with_quota(
+        &self,
+        target: &AgentStatusRoomTarget,
+        quota: Option<&AgentQuotaSummary>,
+    ) -> StatusPublicationResult<MatrixEventId> {
         let snapshot =
             AgentStatusSnapshot::new(AgentWorkStatus::Idle, AgentStatusVisibility::Coarse, None)
                 .map_err(|_| {
@@ -409,7 +439,10 @@ impl AgentStatusPublicationService {
             self.policy.lifetime,
         )
         .map_err(|_| StatusPublicationFailure::new(StatusPublicationFailureKind::InvalidIntent))?;
-        let mut content = self.unsigned_content(&lease, |_| Ok(()))?;
+        let mut content = self.unsigned_content(&lease, |unsigned| {
+            unsigned.quota = quota;
+            Ok(())
+        })?;
         let Some(object) = content.as_object_mut() else {
             return Err(StatusPublicationFailure::new(
                 StatusPublicationFailureKind::Serialization,
@@ -434,6 +467,21 @@ impl AgentStatusPublicationService {
             && actor["agent"]["displayName"] == self.identity.display_name()
             && actor["agent"]["matrixUserId"] == self.identity.matrix_user_id().as_str()
             && actor["instanceId"] == self.identity.agent_instance_id().to_string()
+    }
+
+    /// 同时核对名片身份与当前额度内容是否一致（忽略仅 `updatedAt` 变化）。
+    pub fn is_current_card_with_quota(
+        &self,
+        content: &Value,
+        expected_quota: Option<&AgentQuotaSummary>,
+    ) -> bool {
+        if !self.is_current_card(content) {
+            return false;
+        }
+        let observed = content
+            .get("quota")
+            .and_then(|value| serde_json::from_value::<AgentQuotaSummary>(value.clone()).ok());
+        same_quota_content(observed.as_ref(), expected_quota)
     }
 
     /// 名片不续租。还在用旧接口发状态的宿主问起来，就回名义上的租约：从此刻起算。
@@ -462,6 +510,7 @@ impl AgentStatusPublicationService {
         lease: &AgentStatusLease,
         last_polled_at: Option<UtcMillis>,
         waiting: Option<WaitingWindow>,
+        quota: Option<&AgentQuotaSummary>,
     ) -> StatusPublicationResult<MatrixStateEvent> {
         let content = self.unsigned_content(lease, |unsigned| {
             unsigned.last_polled_at = last_polled_at.map(rfc3339).transpose()?;
@@ -469,6 +518,7 @@ impl AgentStatusPublicationService {
                 unsigned.listening_until = Some(rfc3339(window.listening_until)?);
                 unsigned.waiting_until = Some(rfc3339(window.waiting_until)?);
             }
+            unsigned.quota = quota;
             Ok(())
         })?;
         self.signed_state_event(content)
@@ -568,6 +618,8 @@ struct UnsignedStatusEvent<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<f64>,
     lease_expires_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quota: Option<&'a AgentQuotaSummary>,
 }
 
 impl<'a> UnsignedStatusEvent<'a> {
@@ -609,6 +661,7 @@ impl<'a> UnsignedStatusEvent<'a> {
                 .and_then(AgentStatusDetails::progress)
                 .map(agent_room_domain::agent_status::AgentTaskProgress::fraction),
             lease_expires_at: rfc3339(lease.expires_at())?,
+            quota: None,
         })
     }
 }

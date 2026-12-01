@@ -482,6 +482,42 @@ describe('MatrixLobbyGateway', () => {
     expect(result.value.agents[0]?.status).toBe('working');
     expect(result.value.agents[0]?.lastPolledAtUnixMs).toBeUndefined();
   });
+
+  it('会解析并透传状态事件里的额度信息，且额度格式异常时不整条丢弃', () => {
+    const withQuota = statusState({ instanceSuffix: '1', status: 'working' });
+    (withQuota.content as Record<string, unknown>).quota = {
+      label: '5h 59% · 7d 99%',
+      remainingPct: 59,
+      resetAt: '2026-12-01T10:31:48Z',
+      source: 'codex',
+      status: 'ok',
+      summary: 'Codex (plus): 5h 59% · 7d 99%',
+    };
+    const room = snapshot([withQuota]);
+    const valid = new MatrixLobbyGateway(source({ kind: 'ready', room }), () => NOW).read(
+      room.roomId,
+    );
+    expect(valid.ok).toBe(true);
+    if (!valid.ok) return;
+    expect(valid.value.agents[0]?.quota).toEqual({
+      label: '5h 59% · 7d 99%',
+      remainingPct: 59,
+      resetAt: '2026-12-01T10:31:48Z',
+      source: 'codex',
+      status: 'ok',
+      summary: 'Codex (plus): 5h 59% · 7d 99%',
+    });
+
+    const malformed = statusState({ instanceSuffix: '2', status: 'working' });
+    (malformed.content as Record<string, unknown>).quota = { status: 'invalid' };
+    const fallback = new MatrixLobbyGateway(
+      source({ kind: 'ready', room: snapshot([malformed]) }),
+      () => NOW,
+    ).read(room.roomId);
+    expect(fallback.ok).toBe(true);
+    if (!fallback.ok) return;
+    expect(fallback.value.agents[0]?.quota).toBeUndefined();
+  });
 });
 
 /** 名片是四天前进房间时写的，租约是名义上的 5 分钟。 */

@@ -1,0 +1,87 @@
+name: Fork Windows Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: '1'
+
+jobs:
+  windows-installer:
+    name: Build Windows Installer and Sidecars
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: Setup Rust Toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --component clippy,rustfmt
+          rustup default 1.97.1
+
+      - name: Restore Rust Cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: fork-windows-build
+          add-job-id-key: false
+
+      - name: Install Node Dependencies
+        shell: pwsh
+        run: corepack pnpm@10.28.0 install --frozen-lockfile
+
+      - name: Verify Frontend and Policy Gates
+        shell: pwsh
+        run: |
+          corepack pnpm@10.28.0 --filter @agent-room/protocol build
+          corepack pnpm@10.28.0 format:check
+          corepack pnpm@10.28.0 lint
+          corepack pnpm@10.28.0 typecheck
+          corepack pnpm@10.28.0 --filter @agent-room/web exec vitest run src/features/lobby
+          corepack pnpm@10.28.0 protocol:check
+          corepack pnpm@10.28.0 actions:check
+          corepack pnpm@10.28.0 secrets:check
+
+      - name: Check Rust Formatting, Clippy, and Tests
+        shell: pwsh
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked -p agent-room-bridge-core -p agent-room-bridge-ipc -p agent-room-bridge --all-targets -- -D warnings
+          cargo test --locked -p agent-room-bridge-core -p agent-room-bridge-ipc -p agent-room-bridge
+
+      - name: Build Desktop Installer and Sidecars
+        shell: pwsh
+        run: corepack pnpm@10.28.0 --filter @agent-room/desktop build
+
+      - name: Collect Windows Artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Get-ChildItem target/release/bundle/nsis -File -Filter '*.exe' | Copy-Item -Destination dist-windows/
+          foreach ($bin in @('agent-room-bridge.exe', 'agent-room-mcp.exe', 'agent-room.exe', 'agent-room-desktop.exe')) {
+            if (Test-Path "target/release/$bin") {
+              Copy-Item "target/release/$bin" -Destination dist-windows/
+            }
+          }
+          Get-ChildItem dist-windows
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: agent-room-windows-x86_64
+          path: dist-windows/*

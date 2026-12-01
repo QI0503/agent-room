@@ -69,8 +69,8 @@ pub use client::{IpcClientCredentials, IpcClientFailure, IpcClientFailureKind, I
 pub use codec::{IpcFrameCodec, IpcProtocolFailure, IpcProtocolFailureKind};
 pub use tools::{
     IpcAckInboxRequest, IpcActorSummary, IpcAgentArchiveReason, IpcAgentConnection,
-    IpcAgentLifecycle, IpcAgentReception, IpcAgentSummary, IpcApproveHandoffRequest,
-    IpcBootstrapDefaultAgentRequest, IpcBridgeState, IpcConsumedHandoff,
+    IpcAgentLifecycle, IpcAgentQuotaSummary, IpcAgentReception, IpcAgentSummary,
+    IpcApproveHandoffRequest, IpcBootstrapDefaultAgentRequest, IpcBridgeState, IpcConsumedHandoff,
     IpcConsumedTargetedHandoff, IpcContentReference, IpcConversationMessage, IpcDeclinedHandoff,
     IpcDeclinedTargetedHandoff, IpcDefaultAgentBootstrap, IpcGetMessagesRequest,
     IpcGetPresenceRequest, IpcHandoffPermission, IpcHandoffPurpose, IpcHandoffRequest,

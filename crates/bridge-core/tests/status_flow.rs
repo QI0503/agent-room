@@ -602,6 +602,40 @@ fn 续租策略拒绝可能晚于租约到期的配置() {
     );
 }
 
+#[tokio::test]
+async fn 带额度的名片与状态变化通过协议校验() {
+    let fixture = fixture();
+    let mut service = fixture.service();
+    let lobby = target(AgentStatusVisibility::Detailed);
+    let quota = agent_room_bridge_core::presence::AgentQuotaSummary {
+        label: "5h 59% · 7d 99%".to_owned(),
+        summary: "Codex (plus): 5h 59% · 7d 99%".to_owned(),
+        remaining_pct: Some(59),
+        reset_at: Some("2026-12-01T10:31:48Z".to_owned()),
+        updated_at: Some("2026-12-01T07:50:00Z".to_owned()),
+        status: "ok".to_owned(),
+        source: Some("codex".to_owned()),
+    };
+    service
+        .publish_card_with_quota(&lobby, Some(&quota))
+        .await
+        .expect("带额度的名片可发布");
+    let intent =
+        AgentStatusIntent::new(HostAgentState::Available, None).with_quota(Some(quota.clone()));
+    service
+        .publish_if_due(&lobby, &intent, 0)
+        .await
+        .expect("带额度的状态可发布");
+
+    let events = fixture.publisher.events.lock().expect("事件记录锁可用");
+    assert_eq!(events.len(), 2);
+    assert_protocol_event(events[0].1.content());
+    assert_protocol_event(events[1].1.content());
+    assert!(service.is_current_card_with_quota(events[0].1.content(), Some(&quota)));
+    assert!(!service.is_current_card_with_quota(events[0].1.content(), None));
+    assert_eq!(events[1].1.content()["quota"]["label"], "5h 59% · 7d 99%");
+}
+
 fn assert_published_reason(
     outcome: &StatusPublicationOutcome,
     expected: StatusPublicationReason,

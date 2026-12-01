@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { formatRelativeTime } from '@/shared/i18n/formatters';
 
 import { agentNameParts, type AgentRow, type AgentRowState } from '../domain/agent-table';
+import { AgentQuotaBadge } from './agent-quota-badge';
 import { AgentAvatar, agentTone, type AgentAvatarState } from './avatars';
 
 /** 右栏的表格和整页的表格共用的两格：名字那一格、状态那一格。样式在 `room-roster.css`。 */
@@ -64,6 +65,7 @@ export function AgentNameButton({
         >
           <span>{name.base}</span>
           {name.tag === '' ? null : <span>{name.tag}</span>}
+          <AgentQuotaBadge quota={row.agent.quota} />
         </span>
         {ownerLine === null ? null : <span className="agent-table__owner-line">{ownerLine}</span>}
       </span>

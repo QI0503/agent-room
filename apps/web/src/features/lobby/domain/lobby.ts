@@ -37,8 +37,21 @@ export type LobbyAgent = {
   /** 名片 Agent 的 Matrix 在线状态；还没拿到就不写。 */
   readonly presence?: MatrixPresenceObservation;
   readonly lifecycle?: AgentLifecycle;
+  readonly quota?: AgentQuota;
   readonly trust: LobbyAgentTrust;
   readonly visibility: LobbyAgentVisibility;
+};
+
+export type AgentQuotaStatus = 'ok' | 'stale' | 'unknown';
+
+export type AgentQuota = {
+  readonly label: string;
+  readonly remainingPct?: number;
+  readonly resetAt?: string;
+  readonly source?: string;
+  readonly status: AgentQuotaStatus;
+  readonly summary: string;
+  readonly updatedAt?: string;
 };
 
 /** 房间成员在 Matrix 上的名字，按 `member-names.ts` 的规则处理过。 */

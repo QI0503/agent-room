@@ -1224,6 +1224,36 @@ pub struct IpcReplyExcerpt {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IpcAgentQuotaSummary {
+    pub label: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_pct: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl From<&agent_room_bridge_core::presence::AgentQuotaSummary> for IpcAgentQuotaSummary {
+    fn from(value: &agent_room_bridge_core::presence::AgentQuotaSummary) -> Self {
+        Self {
+            label: value.label.clone(),
+            summary: value.summary.clone(),
+            remaining_pct: value.remaining_pct,
+            reset_at: value.reset_at.clone(),
+            updated_at: value.updated_at.clone(),
+            status: value.status.clone(),
+            source: value.source.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IpcPresenceSummary {
     pub room_id: String,
     pub agent: IpcAgentSummary,
@@ -1233,6 +1263,8 @@ pub struct IpcPresenceSummary {
     pub lease_expires_at_unix_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<IpcAgentLifecycle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota: Option<IpcAgentQuotaSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

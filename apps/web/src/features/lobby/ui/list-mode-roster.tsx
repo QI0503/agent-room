@@ -21,6 +21,7 @@ import {
   agentStateKeys,
   type AgentStateKey,
 } from '../domain/agent-attendance';
+import { AgentQuotaBadge } from './agent-quota-badge';
 import { AgentStateLabel } from './agent-state-label';
 import { useAgentOwners, useAgentOwnerText } from './agent-owners';
 import { useNetworkAgentIds, useNetworkAgentLabel } from './network-agent-labels';
@@ -292,6 +293,7 @@ export const ListModeRoster = forwardRef<ListModeRosterHandle, ListModeRosterPro
                       {networkAgents.has(agent.agentId) ? (
                         <em title={networkLabel.hint}>{networkLabel.label}</em>
                       ) : null}
+                      <AgentQuotaBadge quota={agent.quota} />
                     </strong>
                     <AgentStateLabel agent={agent} now={observedAtUnixMs} />
                     {ownerLine(ownerText.detail(owners.get(agent.agentId)))}

@@ -12,6 +12,7 @@ import {
   lastConnectedAt,
   type AgentRosterGroup,
 } from '../domain/agent-attendance';
+import { AgentQuotaBadge } from './agent-quota-badge';
 import { AgentStateLabel } from './agent-state-label';
 import { LobbyAgentAvatar } from './avatars';
 import { useAgentOwners, useAgentOwnerText } from './agent-owners';
@@ -146,6 +147,11 @@ export function AgentInspector({
               {networkLabel.label}
             </p>
           ) : null}
+          {agent.quota === undefined ? null : (
+            <p className="agent-inspector__quota">
+              <AgentQuotaBadge quota={agent.quota} />
+            </p>
+          )}
           {owner === null ? null : <p className="agent-inspector__owner">{owner}</p>}
         </div>
         {closeAs === 'back' ? null : (
@@ -243,6 +249,12 @@ export function AgentInspector({
               <div>
                 <dt>{t('agentDetails.lastConnection')}</dt>
                 <dd>{lastActive}</dd>
+              </div>
+            )}
+            {agent.quota === undefined ? null : (
+              <div>
+                <dt>{t('agentDetails.quota')}</dt>
+                <dd>{agent.quota.summary}</dd>
               </div>
             )}
             {lifecycle.archiveReason !== null ? (

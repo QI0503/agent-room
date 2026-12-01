@@ -639,6 +639,36 @@ async fn 同步里没带的名片_agent_各问一次_问不到的这一轮不再
     );
 }
 
+#[tokio::test]
+async fn 同步投影签名状态里的额度扩展() {
+    let fixture = 测试夹具::new();
+    let mut payload = status_payload("working", NOW_RFC3339, EXPIRY_RFC3339);
+    payload["quota"] = serde_json::json!({
+        "label": "5h 59% · 7d 99%",
+        "summary": "Codex (plus): 5h 59% · 7d 99%",
+        "remainingPct": 59,
+        "resetAt": "2026-12-01T10:31:48Z",
+        "updatedAt": "2026-12-01T07:50:00Z",
+        "status": "ok",
+        "source": "codex"
+    });
+    sign_payload(&fixture.signing_key, &mut payload);
+    let event = status_timeline_event("$quota:matrix.test", payload, 10);
+
+    fixture
+        .service()
+        .process(&sync_with_state(vec![membership_event("join"), event]), false)
+        .await
+        .expect("同步成功");
+    let batches = fixture.projections.batches.lock().unwrap();
+    let quota = batches[0].rooms()[0].presences()[0]
+        .quota()
+        .expect("额度应投影到 Agent 状态");
+    assert_eq!(quota.label, "5h 59% · 7d 99%");
+    assert_eq!(quota.remaining_pct, Some(59));
+    assert_eq!(quota.status, "ok");
+}
+
 fn sync_with_state(state: Vec<MatrixTimelineEvent>) -> MatrixSyncBatch {
     MatrixSyncBatch::new(
         MatrixSyncToken::new("presence-sync").expect("同步游标有效"),

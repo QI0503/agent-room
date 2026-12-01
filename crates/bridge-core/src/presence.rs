@@ -24,6 +24,7 @@ use agent_room_protocol_conformance::generated::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::DateTime;
 use futures_util::{StreamExt as _, stream};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::{Uuid, Version};
 
@@ -85,6 +86,45 @@ impl PresenceLeasePolicy {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentQuotaSummary {
+    pub label: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_pct: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl AgentQuotaSummary {
+    /// Compare meaningful quota display fields while ignoring `updated_at` timestamp churn.
+    pub fn same_content(&self, other: &Self) -> bool {
+        self.label == other.label
+            && self.summary == other.summary
+            && self.remaining_pct == other.remaining_pct
+            && self.reset_at == other.reset_at
+            && self.status == other.status
+            && self.source == other.source
+    }
+}
+
+pub fn same_quota_content(
+    left: Option<&AgentQuotaSummary>,
+    right: Option<&AgentQuotaSummary>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.same_content(b),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectedAgentPresence {
     event_id: MatrixEventId,
@@ -99,6 +139,7 @@ pub struct ProjectedAgentPresence {
     listening_until: Option<UtcMillis>,
     reception_known: bool,
     card: bool,
+    quota: Option<AgentQuotaSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,7 +175,18 @@ impl ProjectedAgentPresence {
             listening_until: fields.listening_until,
             reception_known: fields.reception_known,
             card: fields.card,
+            quota: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_quota(mut self, quota: Option<AgentQuotaSummary>) -> Self {
+        self.quota = quota;
+        self
+    }
+
+    pub const fn quota(&self) -> Option<&AgentQuotaSummary> {
+        self.quota.as_ref()
     }
 
     pub const fn event_id(&self) -> &MatrixEventId {
@@ -894,6 +946,7 @@ fn parse_status(
         || wire.extensions.contains_key("waitingUntil");
     let card = wire.liveness == Some(WireLiveness::Presence);
     let listening_until = listening_until.max(waiting_until);
+    let quota = parse_quota(&wire.extensions);
     let claimed_expiry = parse_time(&wire.lease_expires_at)?;
     let effective_expiry = evaluate_lease(created_at, claimed_expiry, observed_at, policy)?;
     let status = wire_status(&wire.status);
@@ -911,11 +964,36 @@ fn parse_status(
             listening_until,
             reception_known,
             card,
-        }),
+        })
+        .with_quota(quota),
         origin_server_timestamp,
         canonical_event,
         signature,
     })
+}
+
+fn parse_quota(extensions: &BTreeMap<String, Value>) -> Option<AgentQuotaSummary> {
+    let raw = extensions.get("quota")?;
+    let parsed: AgentQuotaSummary = serde_json::from_value(raw.clone()).ok()?;
+    let valid_text = |value: &str, max_chars: usize| {
+        !value.trim().is_empty()
+            && value.chars().count() <= max_chars
+            && !value.chars().any(char::is_control)
+    };
+    let valid_opt = |value: Option<&str>, max_chars: usize| {
+        value.is_none_or(|text| valid_text(text, max_chars))
+    };
+    if !valid_text(&parsed.label, 64)
+        || !valid_text(&parsed.summary, 256)
+        || !parsed.remaining_pct.is_none_or(|pct| pct <= 100)
+        || !matches!(parsed.status.as_str(), "ok" | "stale" | "unknown")
+        || !valid_opt(parsed.reset_at.as_deref(), 64)
+        || !valid_opt(parsed.updated_at.as_deref(), 64)
+        || !valid_opt(parsed.source.as_deref(), 64)
+    {
+        return None;
+    }
+    Some(parsed)
 }
 
 /// 读一个等待截止字段：缺省或 `null` 表示没在等待；晚于发布时间超过 `limit_ms` 的整条事件作废。

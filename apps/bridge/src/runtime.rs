@@ -439,6 +439,7 @@ struct AgentSessionRuntime {
     /// 断网重连时探 Matrix 服务器，网络一恢复就提前结束退避。
     connectivity: Option<Arc<connectivity::ConnectivityProbe>>,
     isolated_key_rerequests: isolated_messages::IsolatedKeyRerequests,
+    quota_registry: Arc<crate::quota::QuotaRegistry>,
 }
 
 const MATRIX_IDENTITY_RECOVERY_UNTOUCHED: u8 = 0;
@@ -553,6 +554,7 @@ struct AgentOnlineSession {
     presence_projections: Arc<dyn PresenceProjectionRepository>,
     /// 后台补问同步里没带的、写名片的 Agent 的 Matrix 在线状态。
     presence_fetch: presence_fetch::PresenceFetchWorker,
+    quota_worker: QuotaWorker,
     /// 房间里此刻谁在打字：等消息时叫醒它的人还在打字就再等等。
     typing: Arc<crate::typing::TypingWatch>,
     /// 同步里看到的自己在哪些房间。
@@ -589,11 +591,13 @@ impl AgentOnlineSession {
         self.presence_fetch.stop();
         self.handoff_worker.shutdown.send_replace(true);
         self.targeted_handoff_worker.shutdown.send_replace(true);
-        let (handoff, targeted) = tokio::join!(
+        self.quota_worker.shutdown.send_replace(true);
+        let (handoff, targeted, quota) = tokio::join!(
             &mut self.handoff_worker.task,
             &mut self.targeted_handoff_worker.task,
+            &mut self.quota_worker.task,
         );
-        for result in [handoff, targeted] {
+        for result in [handoff, targeted, quota] {
             if let Err(error) = result {
                 tracing::warn!(%error, "人物后台任务退出异常");
             }
@@ -603,6 +607,18 @@ impl AgentOnlineSession {
 
 impl Drop for HandoffEventWorker {
     fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+struct QuotaWorker {
+    task: JoinHandle<()>,
+    shutdown: watch::Sender<bool>,
+}
+
+impl Drop for QuotaWorker {
+    fn drop(&mut self) {
+        self.shutdown.send_replace(true);
         self.task.abort();
     }
 }
@@ -993,6 +1009,7 @@ async fn compose_agent_session_runtime(
         connectivity: connectivity::ConnectivityProbe::new(&config.matrix_homeserver_url)
             .map(Arc::new),
         isolated_key_rerequests: isolated_messages::IsolatedKeyRerequests::default(),
+        quota_registry: Arc::new(crate::quota::QuotaRegistry::new()),
     })
 }
 
@@ -1248,6 +1265,18 @@ async fn establish_agent_online_once(
     );
     let presence_fetch =
         presence_fetch::PresenceFetchWorker::spawn(runtime.presence.clone(), matrix.clone());
+    let (quota_shutdown_tx, quota_shutdown_rx) = watch::channel(false);
+    let quota_task = crate::quota::spawn_quota_refresh_worker(
+        runtime.quota_registry.clone(),
+        status.clone(),
+        registered.identity().agent_id().to_string(),
+        registered.identity().display_name().to_owned(),
+        quota_shutdown_rx,
+    );
+    let quota_worker = QuotaWorker {
+        task: quota_task,
+        shutdown: quota_shutdown_tx,
+    };
     let joined_rooms = Arc::new(crate::joined_rooms::JoinedRooms::new());
     let room_entry = Arc::new(crate::ipc::AgentRoomEntry::new(
         runtime.lobby.clone(),
@@ -1272,6 +1301,7 @@ async fn establish_agent_online_once(
         targeted_handoff_worker,
         presence_projections: runtime.presence_projections.clone(),
         presence_fetch,
+        quota_worker,
         typing: Arc::new(crate::typing::TypingWatch::new()),
         joined_rooms,
         room_entry,

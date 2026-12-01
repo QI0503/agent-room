@@ -41,7 +41,7 @@ use agent_room_bridge_ipc::{
     IpcHandoffSubmission, IpcHumanHandoffSource, IpcListHandoffsRequest, IpcListPreviewsRequest,
     IpcMessagePreviewSummary, IpcMessageProvenance, IpcMessageSensitivity, IpcOpenContentRequest,
     IpcOpenedContent, IpcOwnerSummary, IpcPendingTargetedHandoff, IpcPresenceSummary,
-    IpcPublishStatusRequest, IpcPublishedStatus, IpcResponse, IpcSelfSummary,
+    IpcPublishStatusRequest, IpcPublishedStatus, IpcReceptionHost, IpcResponse, IpcSelfSummary,
     IpcSendMessageRequest, IpcSentMessage, IpcSubmissionState, IpcTimelineGap, IpcWorkStatus,
     limits::INLINE_TEXT_BYTES,
 };
@@ -553,6 +553,22 @@ impl AgentRuntimeIpcFacade {
         ));
     }
 
+    pub(super) async fn note_reception_host(&self, host: IpcReceptionHost) {
+        let Ok(runtime) = self.runtime_snapshot() else {
+            return;
+        };
+        let Some(status) = runtime.status else {
+            return;
+        };
+        let host_name = match host {
+            IpcReceptionHost::Codex => "codex",
+            IpcReceptionHost::ClaudeCode => "claude_code",
+            IpcReceptionHost::Cursor => "cursor",
+            IpcReceptionHost::Antigravity => "antigravity",
+        };
+        status.set_host_type(host_name.to_owned()).await;
+    }
+
     pub(super) fn get_self(&self) -> Result<IpcResponse, BridgeIpcDispatchFailure> {
         let runtime = self.runtime_snapshot()?;
         Ok(IpcResponse::SelfSummary {
@@ -931,6 +947,7 @@ impl AgentRuntimeIpcFacade {
                     observed_at_unix_ms: observation.observed_at().value(),
                     lease_expires_at_unix_ms: presence.lease_expires_at().value(),
                     lifecycle: Some(observation.into()),
+                    quota: presence.quota().map(Into::into),
                 }
             })
             .collect();

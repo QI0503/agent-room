@@ -9,7 +9,7 @@ use agent_room_application::ports::{
     MatrixResult, MatrixRoomId, MatrixRoomSyncKind, MatrixStateKey, PortFuture,
 };
 use agent_room_bridge_core::{
-    presence::AGENT_STATUS_EVENT_TYPE,
+    presence::{AGENT_STATUS_EVENT_TYPE, AgentQuotaSummary, same_quota_content},
     presence_support::{OwnPresence, PresenceSupport},
     status::{
         AgentStatusIntent, AgentStatusPublicationService, AgentStatusRoomTarget, HostAgentState,
@@ -40,6 +40,8 @@ struct AgentStatusPublicationState {
     last_wait_at: Option<Instant>,
     watchdog_running: bool,
     liveness: Liveness,
+    quota: Option<AgentQuotaSummary>,
+    host_type: Option<String>,
 }
 
 /// 在不在线怎么告诉别人。
@@ -120,7 +122,30 @@ impl AgentStatusPublicationHandle {
                 last_wait_at: None,
                 watchdog_running: false,
                 liveness,
+                quota: None,
+                host_type: None,
             }),
+        }
+    }
+
+    pub(crate) async fn host_type(&self) -> Option<String> {
+        self.state.lock().await.host_type.clone()
+    }
+
+    pub(crate) async fn set_host_type(&self, host_type: String) {
+        self.state.lock().await.host_type = Some(host_type);
+    }
+
+    pub(crate) async fn set_quota(&self, quota: Option<AgentQuotaSummary>) {
+        let mut state = self.state.lock().await;
+        let changed = !same_quota_content(state.quota.as_ref(), quota.as_ref());
+        state.quota = quota.clone();
+        state.intent = state.intent.clone().with_quota(quota);
+        if changed && let Liveness::Presence(reporting) = &mut state.liveness {
+            reporting.card_in_place = false;
+            for settled in reporting.other_rooms.values_mut() {
+                *settled = false;
+            }
         }
     }
 
@@ -230,6 +255,7 @@ impl AgentStatusPublicationHandle {
                 state.liveness = Liveness::Lease;
             }
         }
+        let quota = state.quota.clone();
         match &mut state.liveness {
             Liveness::Presence(reporting) if reporting.support != PresenceSupport::Enabled => {
                 Ok(())
@@ -239,9 +265,14 @@ impl AgentStatusPublicationHandle {
                     return Ok(());
                 };
                 let session_room = self
-                    .place_session_card(matrix.as_ref(), reporting, &state.service)
+                    .place_session_card(
+                        matrix.as_ref(),
+                        reporting,
+                        &state.service,
+                        quota.as_ref(),
+                    )
                     .await;
-                place_other_cards(matrix.as_ref(), reporting, &state.service).await;
+                place_other_cards(matrix.as_ref(), reporting, &state.service, quota.as_ref()).await;
                 session_room
             }
             Liveness::Lease => {
@@ -261,11 +292,12 @@ impl AgentStatusPublicationHandle {
         matrix: &dyn MatrixGateway,
         reporting: &mut PresenceReporting,
         service: &AgentStatusPublicationService,
+        quota: Option<&AgentQuotaSummary>,
     ) -> StatusPublicationResult<()> {
         if reporting.card_in_place {
             return Ok(());
         }
-        match place_card(matrix, &self.target, service).await? {
+        match place_card(matrix, &self.target, service, quota).await? {
             CardPlacement::Placed => reporting.card_in_place = true,
             CardPlacement::Unread(failure) => {
                 tracing::debug!(
@@ -374,11 +406,12 @@ async fn place_card(
     matrix: &dyn MatrixGateway,
     target: &AgentStatusRoomTarget,
     service: &AgentStatusPublicationService,
+    quota: Option<&AgentQuotaSummary>,
 ) -> StatusPublicationResult<CardPlacement> {
-    match card_in_room(matrix, target, service).await {
+    match card_in_room(matrix, target, service, quota).await {
         Ok(true) => Ok(CardPlacement::Placed),
         Ok(false) => service
-            .publish_card(target)
+            .publish_card_with_quota(target, quota)
             .await
             .map(|_| CardPlacement::Placed),
         Err(failure) => Ok(CardPlacement::Unread(failure)),
@@ -391,13 +424,14 @@ async fn place_other_cards(
     matrix: &dyn MatrixGateway,
     reporting: &mut PresenceReporting,
     service: &AgentStatusPublicationService,
+    quota: Option<&AgentQuotaSummary>,
 ) {
     for (room_id, settled) in &mut reporting.other_rooms {
         if *settled {
             continue;
         }
         let target = AgentStatusRoomTarget::new(room_id.clone(), AgentStatusVisibility::Coarse);
-        let failure = match place_card(matrix, &target, service).await {
+        let failure = match place_card(matrix, &target, service, quota).await {
             Ok(CardPlacement::Placed) => {
                 *settled = true;
                 continue;
@@ -418,6 +452,7 @@ async fn card_in_room(
     matrix: &dyn MatrixGateway,
     target: &AgentStatusRoomTarget,
     service: &AgentStatusPublicationService,
+    quota: Option<&AgentQuotaSummary>,
 ) -> MatrixResult<bool> {
     let event_type = MatrixEventType::new(AGENT_STATUS_EVENT_TYPE).map_err(|_| {
         MatrixFailure::new(
@@ -429,7 +464,7 @@ async fn card_in_room(
     let content = matrix
         .state_event(target.room_id(), &event_type, &state_key)
         .await?;
-    Ok(content.is_some_and(|content| service.is_current_card(&content)))
+    Ok(content.is_some_and(|content| service.is_current_card_with_quota(&content, quota)))
 }
 
 /// 等待的进程被杀、被取消时不会告诉 Bridge，只是不再来 `WaitInbox`。隔了 [`WAIT_IDLE_TIMEOUT`]

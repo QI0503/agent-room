@@ -474,4 +474,22 @@ describe('RoomRoster 的“人”', () => {
     await user.keyboard('{ArrowLeft}');
     expect(screen.getByRole('tab', { name: 'Agents 1' })).toHaveFocus();
   });
+
+  it('名字后面显示剩余额度标签并附带完整说明', () => {
+    const withQuota: LobbyAgent = {
+      ...waiter,
+      quota: {
+        label: '5h 59% · 7d 99%',
+        remainingPct: 59,
+        source: 'codex',
+        status: 'ok',
+        summary: 'Codex (plus): 5h 59% · 7d 99%',
+      },
+    };
+    renderRoster({ agents: [withQuota] });
+    const badge = screen.getByText('5h 59% · 7d 99%');
+    expect(badge).toBeVisible();
+    expect(badge).toHaveAttribute('title', 'Remaining quota: Codex (plus): 5h 59% · 7d 99%');
+    expect(badge).toHaveAttribute('data-quota-tone', 'ok');
+  });
 });

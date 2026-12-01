@@ -139,7 +139,14 @@ fn project_agent(
     } else {
         AgentWorkStatus::Offline
     };
-    let mut entry = PresenceObservation::new(primary.clone(), status, now);
+    let fallback_quota = primary.quota().cloned().or_else(|| {
+        instances
+            .iter()
+            .filter(online)
+            .find_map(|(instance, _)| instance.quota().cloned())
+    });
+    let mut entry =
+        PresenceObservation::new(primary.clone().with_quota(fallback_quota), status, now);
     entry.lifecycle = lifecycle;
     // 名片的时间是进房间那一刻；在线状态里有更晚的“上次活动”就用它。
     entry.last_active_at = primary_observed

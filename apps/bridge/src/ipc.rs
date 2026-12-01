@@ -18,8 +18,8 @@ use agent_room_bridge_core::onboarding::{
 };
 use agent_room_bridge_ipc::{
     IpcBridgeState, IpcChallenge, IpcChallengeProof, IpcDefaultAgentBootstrap, IpcErrorCategory,
-    IpcFrame, IpcFrameCodec, IpcMethod, IpcProtocolFailureKind, IpcResponse, IpcScopeName,
-    IpcSharedSecret, IpcVersion, client_offer_from_frame, server_agreement_frame,
+    IpcFrame, IpcFrameCodec, IpcMethod, IpcProtocolFailureKind, IpcReceptionHost, IpcResponse,
+    IpcScopeName, IpcSharedSecret, IpcVersion, client_offer_from_frame, server_agreement_frame,
     verify_challenge_proof,
 };
 use agent_room_bridge_local_adapter::LocalIpcEndpoint;
@@ -68,6 +68,13 @@ pub(crate) type BridgeIpcDispatchFuture<'a> =
 
 pub(crate) trait BridgeIpcRequestHandler: Send + Sync {
     fn dispatch(&self, method: IpcMethod) -> BridgeIpcDispatchFuture<'_>;
+
+    fn note_reception_host(
+        &self,
+        _host: IpcReceptionHost,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(std::future::ready(()))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -215,6 +222,17 @@ impl FoundationBridgeIpcRequestHandler {
 }
 
 impl BridgeIpcRequestHandler for FoundationBridgeIpcRequestHandler {
+    fn note_reception_host(
+        &self,
+        host: IpcReceptionHost,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move {
+            if let Ok(runtime) = self.agent_runtime() {
+                runtime.note_reception_host(host).await;
+            }
+        })
+    }
+
     fn dispatch(&self, method: IpcMethod) -> BridgeIpcDispatchFuture<'_> {
         Box::pin(async move {
             match method {

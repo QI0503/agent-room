@@ -6,6 +6,7 @@ mod joined_rooms;
 mod logging;
 mod owner_record;
 mod push_hints;
+mod quota;
 mod runtime;
 mod runtime_files;
 mod secure_storage;

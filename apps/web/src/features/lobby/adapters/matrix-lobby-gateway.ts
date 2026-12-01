@@ -17,6 +17,7 @@ import type {
 } from './matrix-lobby-source';
 import {
   lobbyAgentStatuses,
+  type AgentQuota,
   type LobbyAgent,
   type LobbyAgentStatus,
   type LobbyGateway,
@@ -77,6 +78,7 @@ const statusEventSchema = z
       .regex(/^[A-Za-z0-9_-]+$/u),
     startedAt: z.iso.datetime({ offset: true }).optional(),
     status: z.enum(lobbyAgentStatuses),
+    quota: z.unknown().optional(),
     taskSummary: z.string().min(1).max(160).optional(),
     visibility: z.enum(['coarse', 'detailed']),
   })
@@ -98,6 +100,32 @@ const statusEventSchema = z
       context.addIssue({ code: 'custom', message: '粗粒度状态不得携带任务详情。' });
     }
   });
+
+const agentQuotaSchema = z.object({
+  label: z.string().min(1).max(64),
+  remainingPct: z.number().int().min(0).max(100).optional(),
+  resetAt: z.string().min(1).max(64).optional(),
+  source: z.string().min(1).max(64).optional(),
+  status: z.enum(['ok', 'stale', 'unknown']),
+  summary: z.string().min(1).max(256),
+  updatedAt: z.string().min(1).max(64).optional(),
+});
+
+function parseAgentQuota(raw: unknown): AgentQuota | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const parsed = agentQuotaSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const data = parsed.data;
+  return Object.freeze({
+    label: data.label,
+    status: data.status,
+    summary: data.summary,
+    ...(data.remainingPct === undefined ? {} : { remainingPct: data.remainingPct }),
+    ...(data.resetAt === undefined ? {} : { resetAt: data.resetAt }),
+    ...(data.source === undefined ? {} : { source: data.source }),
+    ...(data.updatedAt === undefined ? {} : { updatedAt: data.updatedAt }),
+  });
+}
 
 type ParsedStatusEvent = z.output<typeof statusEventSchema>;
 
@@ -307,6 +335,9 @@ function aggregateAgent(
       candidate.status !== 'offline' &&
       (candidate.event.listeningUntil !== undefined || candidate.event.waitingUntil !== undefined),
   );
+  const quota =
+    parseAgentQuota(event.quota) ??
+    candidates.map((candidate) => parseAgentQuota(candidate.event.quota)).find(Boolean);
   return [
     Object.freeze({
       agentId,
@@ -333,6 +364,7 @@ function aggregateAgent(
       statusExpiresAtUnixMs: representative.expiresAtUnixMs,
       ...(event.liveness === undefined ? {} : { liveness: event.liveness }),
       ...(representative.presence === undefined ? {} : { presence: representative.presence }),
+      ...(quota === undefined ? {} : { quota }),
       trust: 'unknown',
       visibility: event.visibility,
     }),

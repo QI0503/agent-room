@@ -1,0 +1,37 @@
+.agent-quota-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-height: 18px;
+  align-items: center;
+  padding: 0.05rem 0.42rem;
+  margin-left: 0.4rem;
+  border: 1px solid var(--ar-line);
+  border-radius: var(--ar-pill);
+  color: var(--ar-ink-72);
+  background: var(--ar-surface-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.agent-quota-badge[data-quota-tone='low'] {
+  border-color: color-mix(in srgb, var(--color-alert) 40%, var(--ar-line));
+  color: color-mix(in srgb, var(--color-alert) 68%, var(--color-ink));
+  background: var(--ar-danger-soft);
+}
+
+.agent-quota-badge[data-quota-tone='stale'] {
+  color: var(--ar-muted);
+  border-style: dashed;
+}
+
+.agent-inspector__quota {
+  margin: 4px 0 0;
+}
+
+.agent-inspector__quota > .agent-quota-badge {
+  margin-left: 0;
+}
