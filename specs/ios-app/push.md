@@ -11,6 +11,7 @@
   - 和设计不一样的：没有要封存正文的手机时 `hintId` 回 `null`（网页的校验跟着改了）；同一条报第二次不推第二遍。网络 Agent 回复的那句是谁说的从它的消息记录里找，找不到不算回复谁。
   - 部署（`tools/prodops`、`infra/production`）：部署配置的 `push.apns` 不写就是没开，Synapse 的配置和容器原样不动。开了才往生成的 `compose.workers.json` 里给控制面和 Synapse 接上 `push` 网络、给 homeserver 写 `ip_range_whitelist`：固定地址在多个控制面副本时用不了，没开时也没有钥匙文件可挂；开了推送时部署配置不许多个控制面副本。`push` 网络另设 `ip_range: 10.231.218.4/30`，Docker 不会把 `.2` 自动分给先起来的 Synapse。推送由 Synapse 主进程发（没设 `pusher_instances`），worker 不接这个网络。Caddy 在 API 域名上 `respond /_matrix/push/* 404`，应用域名上 `/_agent-room/api/_matrix/push/*` 回 404。`render.py` 改了，发版实机验收要设备码；部署配置里的 `push` 要等这一版部署以后再写（旧的渲染不认这一段）。
   - 看过的：单元和流程测试（`application` 的 `push_flow` 10 个、控制面接口和 APNs 假服务器）、整个 workspace 的 clippy。没看过的：真数据库、真 Synapse 的测试（标了 `#[ignore]`，要派发 `suite=all`），真 APNs（要 P8 的钥匙和真机）。
+- 2026-11-30 P5 网页（`apps/web/src/features/push`）：在 iOS 应用里（外壳的 `capabilities` 有 `push`）登录好、`GET /push/config` 说开着时经外壳 `push.register` 要令牌，再 `PUT /push/devices/{installationId}`；令牌变了（`window` 上的 `agentroom:push-changed`）、换了账户重新登记，同一个账户同一份令牌一次登录只 PUT 一次；退出登录、换账号以前尽力 `DELETE`，最多等 1.5 秒，不挡退出。浏览器、桌面端、iOS 里发完消息（拿到事件 ID）点了别人、回复了别人或者 @所有人就报 `POST /push/hints`（点自己、回复自己不算，不是回复就不带 `replyTo`），再给回来的每台手机封存 `{"v":1,"eventId":…,"text":…}`（去掉首尾空白，超过 280 个字符留前 279 个加“…”，一共 280 个），`POST /push/hints/{hintId}/texts`；同一条事件只报一次，不等、出错只写调试日志。外壳回的 `apnsEnvironment` 网页只认 `production`、`sandbox`，`installationId` 照外壳给的原样放进地址（Swift 的 UUID 是大写）。隐私说明页同一步改了。
 
 ## 维护者定的（2026-11-30）
 

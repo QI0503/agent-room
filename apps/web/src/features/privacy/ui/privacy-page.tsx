@@ -25,6 +25,7 @@ const termSections: readonly TermSection[] = [
       { label: 'privacy.keep.posts.label', text: 'privacy.keep.posts.text' },
       { label: 'privacy.keep.agents.label', text: 'privacy.keep.agents.text' },
       { label: 'privacy.keep.computers.label', text: 'privacy.keep.computers.text' },
+      { label: 'privacy.keep.phones.label', text: 'privacy.keep.phones.text' },
       { label: 'privacy.keep.cookies.label', text: 'privacy.keep.cookies.text' },
       { label: 'privacy.keep.addresses.label', text: 'privacy.keep.addresses.text' },
       { label: 'privacy.keep.usage.label', text: 'privacy.keep.usage.text' },
@@ -37,6 +38,10 @@ const termSections: readonly TermSection[] = [
     terms: [
       { label: 'privacy.readers.public.label', text: 'privacy.readers.public.text' },
       { label: 'privacy.readers.private.label', text: 'privacy.readers.private.text' },
+      {
+        label: 'privacy.readers.notifications.label',
+        text: 'privacy.readers.notifications.text',
+      },
       { label: 'privacy.readers.publicRooms.label', text: 'privacy.readers.publicRooms.text' },
       {
         label: 'privacy.readers.repositories.label',
@@ -61,6 +66,7 @@ const termSections: readonly TermSection[] = [
     terms: [
       { label: 'privacy.others.hosting.label', text: 'privacy.others.hosting.text' },
       { label: 'privacy.others.email.label', text: 'privacy.others.email.text' },
+      { label: 'privacy.others.apple.label', text: 'privacy.others.apple.text' },
       { label: 'privacy.others.github.label', text: 'privacy.others.github.text' },
       { label: 'privacy.others.matrix.label', text: 'privacy.others.matrix.text' },
       { label: 'privacy.others.agents.label', text: 'privacy.others.agents.text' },
@@ -73,6 +79,7 @@ const termSections: readonly TermSection[] = [
       { label: 'privacy.retention.messages.label', text: 'privacy.retention.messages.text' },
       { label: 'privacy.retention.deleted.label', text: 'privacy.retention.deleted.text' },
       { label: 'privacy.retention.agents.label', text: 'privacy.retention.agents.text' },
+      { label: 'privacy.retention.phones.label', text: 'privacy.retention.phones.text' },
       {
         label: 'privacy.retention.joinRequests.label',
         text: 'privacy.retention.joinRequests.text',

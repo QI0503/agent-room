@@ -5,6 +5,7 @@ import type { RoomMessageSignal } from '@/features/messages/domain/message';
 import { mentionsFull, replyRelation, validConversation } from '../domain/conversation';
 import { conversationDraft } from '../domain/conversation-draft';
 import type { ConversationReply, ConversationStorage } from '../domain/conversation-storage';
+import type { PublicationObserver } from '../domain/published-conversation';
 import { registerUpdateGuard } from '@/features/updates/application/update-readiness';
 import {
   attachmentIssue,
@@ -42,6 +43,8 @@ export class ConversationWorkspaceStore {
     ids: SubmissionIds,
     private readonly storage?: ConversationStorage,
     private readonly attachments?: ConversationAttachmentStorage,
+    /** 发出去一条以后告诉谁（推送的“找你”提示）；测试和夹具里可以没有。 */
+    private readonly observer?: PublicationObserver,
   ) {
     this.#publisher = publisher;
     this.#ids = ids;
@@ -56,6 +59,7 @@ export class ConversationWorkspaceStore {
         this.#ids,
         this.storage,
         this.attachments,
+        this.observer,
       );
       this.#rooms.set(roomId, session);
     }
@@ -94,6 +98,8 @@ class ConversationSessionStore {
   #restoring: string | null = null;
   #persistAllowed = true;
   #attachmentGeneration = 0;
+  /** 最近交给观察者的事件 ID：落在 Matrix 上就交，之后补完绑定也不再交一次。 */
+  #announced: string | null = null;
 
   constructor(
     publisher: MessagePublisher,
@@ -101,6 +107,7 @@ class ConversationSessionStore {
     ids: SubmissionIds,
     private readonly storage?: ConversationStorage,
     private readonly attachments?: ConversationAttachmentStorage,
+    private readonly observer?: PublicationObserver,
   ) {
     this.#actor = createActor(createMessagePublicationMachine(publisher));
     this.#roomId = roomId;
@@ -130,6 +137,8 @@ class ConversationSessionStore {
     if (this.#detach === null) {
       const subscription = this.#actor.subscribe((publication) => {
         const previousAttachment = this.#snapshot.attachment;
+        // 回复的是谁只在输入框里记着，发完就清掉：先记下来，界面更新完再交出去。
+        const previousReply = this.#snapshot.reply;
         const justPublished =
           publication.matches('published') && !this.#snapshot.publication.matches('published');
         this.#update({
@@ -153,6 +162,7 @@ class ConversationSessionStore {
           this.#snapshot.draftPersistence === 'saved'
         )
           void this.#discardAttachment(previousAttachment.reference);
+        this.#announce(publication, previousReply);
       });
       this.#detach = () => {
         subscription.unsubscribe();
@@ -165,6 +175,46 @@ class ConversationSessionStore {
       this.#listeners.delete(listener);
     };
   };
+
+  /**
+   * 消息落在 Matrix 上（发完了，或者只差绑定正文）就交给观察者一次。回复的是谁从输入框里记着的那一句拿，
+   * 而且得是这次请求回复的那一句。
+   */
+  #announce(publication: Publication, reply: ConversationReply | null): void {
+    const observer = this.observer;
+    const outcome = publication.context.outcome;
+    const request = publication.context.request;
+    if (
+      observer === undefined ||
+      !(publication.matches('published') || publication.matches('acceptedBindingPending')) ||
+      outcome === null ||
+      outcome.kind === 'pending_reconciliation' ||
+      outcome.matrixEventId === this.#announced ||
+      request?.conversation === undefined
+    )
+      return;
+    this.#announced = outcome.matrixEventId;
+    const replyTo =
+      reply !== null && request.relation?.targetMessageId === reply.messageId
+        ? reply.actor.matrixUserId
+        : null;
+    const { attachmentName, text } = request.conversation;
+    try {
+      observer(
+        Object.freeze({
+          roomId: request.roomId,
+          eventId: outcome.matrixEventId,
+          sender: publication.context.identity?.matrixUserId ?? null,
+          text: text.trim() === '' && attachmentName !== undefined ? attachmentName : text,
+          mentions: request.conversation.mentions,
+          mentionsEveryone: request.mentionsEveryone === true,
+          replyTo,
+        }),
+      );
+    } catch {
+      // 观察者出错不影响发消息。
+    }
+  }
 
   #restoreSubmission(): void {
     if (

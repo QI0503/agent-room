@@ -14,6 +14,7 @@ import { DesktopUpdateToast } from '@/features/updates/ui/desktop-update-toast';
 import { UpdatePrompt } from '@/features/updates/ui/update-prompt';
 import { InboxNotice } from '@/features/inbox/ui/inbox-notice';
 import { AgentKnockNotice } from '@/features/private-rooms/ui/agent-knock-notice';
+import { PushRegistrationObserver } from '@/features/push/ui/push-registration-observer';
 
 export function RootLayout() {
   const pathname = useLocation({ select: (location) => location.pathname });
@@ -50,10 +51,12 @@ function WebRootLayout({ pathname }: { readonly pathname: string }) {
 
 function WebSessionRuntime({ pathname }: { readonly pathname: string }) {
   const { t } = useTranslation();
-  const { roundTrip, session, telemetry } = useAppServices();
+  const { push, roundTrip, session, telemetry } = useAppServices();
   return (
     <SessionProvider dependencies={session}>
       <FrontendTelemetryObserver gateway={telemetry} roundTrip={roundTrip} />
+      {/* 只在 iOS 应用里登记推送设备，别处什么都不做（specs/ios-app/push.md）。 */}
+      <PushRegistrationObserver registration={push?.registration} />
       <ConversationSessionOutlet />
       {/* “我的 Agent”页自己有“这台电脑”一节，不再重复提示。 */}
       <ThisComputerBanner hidden={pathname === '/workspace'} />
@@ -91,11 +94,13 @@ function explainsMatrixConnection(pathname: string): boolean {
 
 function ConversationSessionOutlet() {
   const { snapshot } = useSession();
-  const { messagePublisher } = useAppServices();
+  const { messagePublisher, push } = useAppServices();
   return (
     <ConversationWorkspaceProvider
       publisher={messagePublisher}
       scope={snapshot.context.principal?.matrixUserId ?? null}
+      // 发完消息报“这条找了谁”，好推到那些人的手机上；浏览器、桌面端里发的也报。
+      onPublished={push?.hints.notePublished}
     >
       <Outlet />
     </ConversationWorkspaceProvider>

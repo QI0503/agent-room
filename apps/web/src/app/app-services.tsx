@@ -61,6 +61,11 @@ export type AppServices = {
   readonly messageTranslation: MachineTranslationGateway;
   readonly messagePublisher: MessagePublisher;
   readonly moderation: ModerationGateway;
+  /**
+   * iOS 推送（specs/ios-app/push.md 的 P5）：在 iOS 应用里登记这台手机，发完消息报“这条找了谁”、
+   * 给要提醒的手机封存正文；测试和夹具里可以没有。
+   */
+  readonly push?: import('@/features/push/domain/push').PushServices;
   /** 接入 Agent 走到的几步，只记次数；测试和夹具里可以没有。 */
   readonly onboardingSteps?: import('@/features/telemetry/domain/onboarding-step').OnboardingStepGateway;
   readonly privateRoomMatrix: PrivateRoomMatrixGateway;

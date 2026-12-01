@@ -79,6 +79,11 @@ export type ReauthenticationNotices = {
 };
 
 export type SessionDependencies = {
+  /**
+   * 退出登录（包括换账号）以前、登录还在的时候尽力做的收尾，比如删掉这台手机的推送登记。
+   * 最多等一小会，出错不挡退出（`session-cleanup.ts`）。
+   */
+  readonly beforeSignOut?: () => Promise<void>;
   readonly browser: BrowserGateway;
   readonly controlPlane: ControlPlaneGateway;
   readonly matrix: MatrixGateway;

@@ -137,6 +137,42 @@ describe('隐私说明', () => {
     expect(chinese).toMatch(/画好的在服务器内存里留 10 分钟/u);
   });
 
+  it('照实说推送存什么、“找了谁”只在内存里留一分钟、正文加密给手机、苹果看得到什么（specs/ios-app/push.md）', () => {
+    renderPage();
+
+    expect(screen.getAllByText('Phones for notifications', { selector: 'dt' })).toHaveLength(2);
+    expect(screen.getByText('Who a message is for', { selector: 'dt' })).toBeVisible();
+    expect(screen.getByText('Apple', { selector: 'dt' })).toBeVisible();
+    const english = privacyResources.en;
+    expect(english['privacy.keep.phones.text']).toMatch(/the private key never leaves the phone/u);
+    expect(english['privacy.keep.phones.text']).toMatch(/without the push token/u);
+    expect(english['privacy.readers.notifications.text']).toMatch(
+      /in memory for at most a minute and never stores it/u,
+    );
+    expect(english['privacy.readers.notifications.text']).toMatch(
+      /encrypted by your app separately for each of those phones/u,
+    );
+    expect(english['privacy.readers.notifications.text']).toMatch(/at most two minutes/u);
+    expect(english['privacy.others.apple.text']).toMatch(/doesn’t show which room it is/u);
+    expect(english['privacy.retention.phones.text']).toMatch(/push token no longer works/u);
+    expect(english['privacy.delete.how']).toMatch(/phones you get notifications on/u);
+    expect(english['privacy.delete.removed']).toMatch(/phones registered for notifications/u);
+    const chinese = privacyResources['zh-CN'];
+    expect(chinese['privacy.keep.phones.text']).toMatch(/私钥只在手机上/u);
+    expect(chinese['privacy.readers.notifications.text']).toMatch(
+      /只在内存里留最多一分钟，不存库/u,
+    );
+    expect(chinese['privacy.readers.notifications.text']).toMatch(/给那些手机各加密一份/u);
+    expect(chinese['privacy.others.apple.text']).toMatch(/看不出是哪间房/u);
+    expect(chinese['privacy.delete.how']).toMatch(/收通知的手机/u);
+    expect(chinese['privacy.delete.removed']).toMatch(/登记来收通知的手机/u);
+    // 通知正文加密给手机，不等于服务器读不到私人房间（CLAUDE.md 对外说法）。
+    expect(chinese['privacy.readers.notifications.text']).not.toMatch(/服务器(?:也)?读不到/u);
+    expect(english['privacy.readers.notifications.text']).toMatch(
+      /None of this changes who can read private rooms/u,
+    );
+  });
+
   it('照实说按粗地区汇总使用的总数，不再说不收集使用统计', () => {
     renderPage();
 

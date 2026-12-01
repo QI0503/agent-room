@@ -85,6 +85,11 @@ import { MatrixInboxSource } from '@/features/inbox/adapters/matrix-inbox-source
 import { InboxStore } from '@/features/inbox/application/inbox-store';
 import { InboxProvider } from '@/features/inbox/ui/inbox-provider';
 import { ReceptionOwnershipClient } from '@/features/desktop/adapters/reception-ownership-client';
+import { ControlPlanePushClient } from '@/features/push/adapters/control-plane-push-client';
+import { detectNativePushBridge } from '@/features/push/adapters/native-push-bridge';
+import { WebCryptoPushPreviewSealer } from '@/features/push/adapters/push-preview-crypto';
+import { PushHintSender } from '@/features/push/application/push-hints';
+import { PushRegistration } from '@/features/push/application/push-registration';
 
 export type CloudAppProvidersProps = {
   readonly config: RuntimeConfig;
@@ -231,6 +236,21 @@ export function createCloudRuntime(
     new BrowserDirectBlockRegistry(window.localStorage),
   );
   const moderation = new ControlPlaneModerationClient(businessApi);
+  // iOS 推送（specs/ios-app/push.md）：登记和提示走登录范围；退出登录时删登记那一下，登录范围里的请求
+  // 已经被中止了，用不在登录范围里的 fetch（这时登录 Cookie 还在）。不在 iOS 应用里时登记什么都不做。
+  const pushApi = new ControlPlanePushClient(businessApi);
+  const pushRegistration = new PushRegistration({
+    gateway: pushApi,
+    removal: new ControlPlanePushClient({
+      baseUrl: config.controlPlaneUrl,
+      fetch: controlPlaneFetch,
+    }),
+    native: detectNativePushBridge(window),
+  });
+  const pushHints = new PushHintSender({
+    gateway: pushApi,
+    sealer: new WebCryptoPushPreviewSealer(),
+  });
   const services: AppServices = {
     account: new ControlPlaneAccountClient(businessApi),
     receptionOwnership: new ReceptionOwnershipClient(businessApi),
@@ -260,6 +280,7 @@ export function createCloudRuntime(
     messages,
     messageTranslation: new BrowserMachineTranslationGateway(),
     moderation,
+    push: { registration: pushRegistration, hints: pushHints },
     privateRoomMatrix: new MatrixSdkPrivateRoomGateway(matrixClients),
     privateRooms,
     privateRoomInvites: privateRooms,
@@ -287,6 +308,7 @@ export function createCloudRuntime(
       fetch: controlPlaneFetch,
     }),
     session: {
+      beforeSignOut: () => pushRegistration.beforeSignOut(),
       browser: new WindowBrowserGateway(),
       controlPlane,
       matrix,
