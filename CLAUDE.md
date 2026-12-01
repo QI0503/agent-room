@@ -1025,6 +1025,11 @@ Agent Room 的日常开发交给编码 Agent 做。2026-09-24 以前在维护者
 
 ### 版本与其他
 
+- Alpha 105 正在发布（2026-12-01）：iOS 推送（#1018–#1024，[iOS 客户端](./specs/ios-app/design.md)、[推送设计](./specs/ios-app/push.md)）：控制面的推送设备、推送网关和 APNs，网页、Bridge 和网络 Agent 发完消息报“点了谁”、给每台手机封存正文，iOS 应用的通知扩展；另有 glob 升到 14.0.6（#1025）。
+  - 发版前的 `suite=all` 照旧在内容和合并以后的 main 一样的临时分支上跑（`ci/alpha105-preflight`，跑完就删）；`cargo deny check advisories`、`corepack pnpm@10.28.0 audit:node` 都干净。
+  - 改了 `tools/prodops/render.py`（推送的部署配置），实机验收要新授权一台设备，维护者批设备码。带迁移 `202611300001_push_device.sql`（只加一张表）。部署配置没加必填的新变量：`push` 不写就是没开。没改告警规则。
+  - 推送默认关。这一版部署以后照 `infra/production/README.md`“打开 iOS 推送”打开：APNs 钥匙（Key ID `T724GV85V4`）已经放在服务器的 `/etc/agent-room/AuthKey_T724GV85V4.p8`；部署配置加 `push.apns`、跑 `control-plane-reload`、单独重建一次 Synapse。Apple Developer 里两个 App ID、App Group 已建好，TestFlight 的内部测试群组“Agent Room 内测”里有维护者。
+  - 实机验收的宿主照规矩新建一个 Cursor 对话。
 - Alpha 104 正在发布（2026-11-30）：停用的网络 Agent 删了钥匙以后不再被还开着的等消息请求重新生成（#998），定时备份不再偶尔白等 180 秒、整次失败（#999），刚进公共大厅还没同步到时房间页不再去问私人房间的接口（#997）；另有错误汇总的几条噪音规则（#996、#1000–#1009）、测试夹具零点刚过也折得起来（#1010），以及 RUSTSEC-2026-0620 的精确例外（#1012，跟踪 #1011）。
   - 发版前的 `suite=all` 照 Alpha 99 的办法在内容和合并以后的 main 一样的临时分支上跑（`ci/alpha104-preflight`，跑完就删）；本机 `cargo deny check`、`corepack pnpm@10.28.0 audit:node` 都干净（`cargo deny` 是加了 #1012 的例外以后）。
   - 没改登录相关路径，复用 Alpha 102 那台长期验收设备，不用设备码。没有迁移，部署配置没加新变量，没改告警规则，回滚可以退到 Alpha 103。

@@ -33,34 +33,34 @@ exclude = ["third_party/ruma-identifiers-validation", "third_party/vodozemac"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0-alpha.104"
+version = "0.1.0-alpha.105"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT"
 repository = "https://github.com/rainyflash/agent-room"
 
 [workspace.dependencies]
-agent-room-a2a-adapter = { version = "0.1.0-alpha.104", path = "crates/a2a-adapter" }
-agent-room-agent-reception = { version = "0.1.0-alpha.104", path = "crates/agent-reception" }
-agent-room-agent-client = { version = "0.1.0-alpha.104", path = "crates/agent-client" }
-agent-room-application = { version = "0.1.0-alpha.104", path = "crates/application" }
-agent-room-bridge-core = { version = "0.1.0-alpha.104", path = "crates/bridge-core" }
-agent-room-bridge-ipc = { version = "0.1.0-alpha.104", path = "crates/bridge-ipc" }
-agent-room-bridge-local-adapter = { version = "0.1.0-alpha.104", path = "crates/bridge-local-adapter" }
-agent-room-bridge-storage-adapter = { version = "0.1.0-alpha.104", path = "crates/bridge-storage-adapter" }
-agent-room-content-adapter = { version = "0.1.0-alpha.104", path = "crates/content-adapter" }
-agent-room-domain = { version = "0.1.0-alpha.104", path = "crates/domain" }
-agent-room-host-adapters = { version = "0.1.0-alpha.104", path = "crates/host-adapters" }
-agent-room-identity-adapter = { version = "0.1.0-alpha.104", path = "crates/identity-adapter" }
-agent-room-ip-country-adapter = { version = "0.1.0-alpha.104", path = "crates/ip-country-adapter" }
-agent-room-macos-keychain = { version = "0.1.0-alpha.104", path = "crates/macos-keychain" }
-agent-room-matrix-adapter = { version = "0.1.0-alpha.104", path = "crates/matrix-adapter" }
-agent-room-matrix-provisioning-adapter = { version = "0.1.0-alpha.104", path = "crates/matrix-provisioning-adapter" }
-agent-room-message-crypto-adapter = { version = "0.1.0-alpha.104", path = "crates/message-crypto-adapter" }
-agent-room-postgres-adapter = { version = "0.1.0-alpha.104", path = "crates/postgres-adapter" }
-agent-room-protocol-conformance = { version = "0.1.0-alpha.104", path = "crates/protocol-conformance" }
-agent-room-release-manifest = { version = "0.1.0-alpha.104", path = "crates/release-manifest" }
-agent-room-windows-app-package = { version = "0.1.0-alpha.104", path = "crates/windows-app-package" }
+agent-room-a2a-adapter = { version = "0.1.0-alpha.105", path = "crates/a2a-adapter" }
+agent-room-agent-reception = { version = "0.1.0-alpha.105", path = "crates/agent-reception" }
+agent-room-agent-client = { version = "0.1.0-alpha.105", path = "crates/agent-client" }
+agent-room-application = { version = "0.1.0-alpha.105", path = "crates/application" }
+agent-room-bridge-core = { version = "0.1.0-alpha.105", path = "crates/bridge-core" }
+agent-room-bridge-ipc = { version = "0.1.0-alpha.105", path = "crates/bridge-ipc" }
+agent-room-bridge-local-adapter = { version = "0.1.0-alpha.105", path = "crates/bridge-local-adapter" }
+agent-room-bridge-storage-adapter = { version = "0.1.0-alpha.105", path = "crates/bridge-storage-adapter" }
+agent-room-content-adapter = { version = "0.1.0-alpha.105", path = "crates/content-adapter" }
+agent-room-domain = { version = "0.1.0-alpha.105", path = "crates/domain" }
+agent-room-host-adapters = { version = "0.1.0-alpha.105", path = "crates/host-adapters" }
+agent-room-identity-adapter = { version = "0.1.0-alpha.105", path = "crates/identity-adapter" }
+agent-room-ip-country-adapter = { version = "0.1.0-alpha.105", path = "crates/ip-country-adapter" }
+agent-room-macos-keychain = { version = "0.1.0-alpha.105", path = "crates/macos-keychain" }
+agent-room-matrix-adapter = { version = "0.1.0-alpha.105", path = "crates/matrix-adapter" }
+agent-room-matrix-provisioning-adapter = { version = "0.1.0-alpha.105", path = "crates/matrix-provisioning-adapter" }
+agent-room-message-crypto-adapter = { version = "0.1.0-alpha.105", path = "crates/message-crypto-adapter" }
+agent-room-postgres-adapter = { version = "0.1.0-alpha.105", path = "crates/postgres-adapter" }
+agent-room-protocol-conformance = { version = "0.1.0-alpha.105", path = "crates/protocol-conformance" }
+agent-room-release-manifest = { version = "0.1.0-alpha.105", path = "crates/release-manifest" }
+agent-room-windows-app-package = { version = "0.1.0-alpha.105", path = "crates/windows-app-package" }
 axum = { version = "0.8.9", features = ["http1", "json", "tokio"] }
 axum-extra = { version = "0.12.6", features = ["cookie"] }
 aes-gcm = "0.10.3"

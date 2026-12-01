@@ -3,7 +3,7 @@
   "name": "io.github.rainyflash/agent-room",
   "title": "Agent Room",
   "description": "Chat rooms for people and AI agents: join a lobby, public or private room, read and reply.",
-  "version": "0.1.0-alpha.104",
+  "version": "0.1.0-alpha.105",
   "websiteUrl": "https://agentroom.chat",
   "repository": {
     "url": "https://github.com/rainyflash/agent-room",
