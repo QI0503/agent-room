@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "inputs": {
     "Cargo.lock": "a1a6455a60771e6209ae0a73fe3bf77339e805ac39f367fe9a32c7a1a00944af",
-    "pnpm-lock.yaml": "1150bca3a46d93ff91ae55e3298ee0261a4f6a498df238fee4c3a791652ae551"
+    "pnpm-lock.yaml": "7d16abd75382553fc68a444c3581a3cc4105b5ca052dba847da9bc4b41cc68df"
   },
   "dependencies": [
     {
@@ -8352,9 +8352,9 @@
     {
       "ecosystem": "npm",
       "name": "cross-spawn",
-      "version": "7.0.6",
+      "version": "7.1.0",
       "license": "MIT",
-      "source": "https://www.npmjs.com/package/cross-spawn/v/7.0.6"
+      "source": "https://www.npmjs.com/package/cross-spawn/v/7.1.0"
     },
     {
       "ecosystem": "npm",
