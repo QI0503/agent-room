@@ -34,6 +34,7 @@ pub(crate) mod public_room_join;
 pub(crate) mod public_room_platform_hold;
 pub(crate) mod public_rooms;
 pub(crate) mod public_watch;
+pub(crate) mod push;
 pub(crate) mod reception;
 mod resource_ids;
 pub(crate) mod room_excerpts;

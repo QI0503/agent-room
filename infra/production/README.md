@@ -117,6 +117,50 @@ python3 tools/production.py network-agent-disable \
   --network-agent '<ID 或名字>'
 ```
 
+## 打开 iOS 推送
+
+iOS 应用关着时，控制面经苹果的 APNs 把“有人找你”推到手机上（[specs/ios-app/push.md](../../specs/ios-app/push.md)）。默认关着。带推送的版本部署完以后再做下面几步：旧版的渲染不认 `push`，定时备份会报“未知字段”。
+
+1. 在 Apple Developer 的 Certificates, Identifiers & Profiles → Keys 里新建一把钥匙，勾上 Apple Push Notifications service (APNs)。页面让选环境时选 Sandbox & Production：Xcode 直接装的调试版走沙盒，TestFlight 和 App Store 的走正式环境，用的是同一把钥匙。下载 `AuthKey_<Key ID>.p8`（只能下载一次，另存一份），记下 Key ID 和团队的 Team ID。
+2. 把 `.p8` 放到服务器上，只许所有者读（`chmod 600`），一直留在那里：每次渲染（定时备份也渲染）都从这里重新导入。
+3. 部署配置加上下面这段。`topic` 不写就是 `dev.agent-room.ios`。打开推送时控制面只能有一个副本（`capacity.controlPlaneReplicas` 为 1）：推送网关固定在内部网络的一个地址上，推送的批次和提示也只在一个控制面的内存里。
+
+   ```json
+   "push": {
+     "apns": {
+       "keyId": "ABC123DEFG",
+       "teamId": "BU45348SS5",
+       "keyFile": "/etc/agent-room/AuthKey_ABC123DEFG.p8"
+     }
+   }
+   ```
+
+4. 重新渲染、只重建控制面。渲染时 `.p8` 导入成 `secrets/push_apns_key`（只收 PEM 格式的 `PRIVATE KEY`），`compose.env` 写上 `AGENT_ROOM_PUSH_*`，Synapse 的配置加上 `ip_range_whitelist`（只放 `10.231.218.2`），`generated/compose.workers.json` 把控制面（固定在 `10.231.218.2`）和 Synapse 接到内部网络 `push` 上、给控制面挂上钥匙。
+
+   ```bash
+   python3 tools/production.py control-plane-reload --config /etc/agent-room/deployment.json --state-dir /var/lib/agent-room
+   ```
+
+5. 单独重建一次 Synapse。发版部署和 `control-plane-reload` 都不重建它；不重建的话它不在 `push` 网络上、也没读到白名单，推送一条也发不出去。先确认没有在跑的备份（`systemctl is-active agent-room-backup.service` 回 `inactive`），聊天会断二十秒左右。照控制面容器上记着的那几份 compose 文件来（带着发版部署钉死签名镜像的 `compose.images.json`），不编译、不拉镜像。`agent-room` 是部署配置的 `projectName`：
+
+   ```bash
+   files=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' \
+     "$(docker ps -q --filter label=com.docker.compose.project=agent-room --filter label=com.docker.compose.service=control-plane)")
+   echo "$files"  # 三份：compose.yaml、compose.workers.json、compose.images.json
+   docker compose --project-name agent-room --env-file /var/lib/agent-room/compose.env \
+     $(echo "$files" | tr ',' '\n' | sed 's/^/--file /') \
+     up --detach --wait --no-deps --force-recreate --no-build --pull never synapse
+   ```
+
+6. 看一眼通了没有。Synapse 那边认不出的 `pushkey` 回 `{"rejected":["check"]}`；公网上 `https://<apiDomain>/_matrix/push/v1/notify` 和 `https://<appDomain>/_agent-room/api/_matrix/push/v1/notify` 都回 404。
+
+   ```bash
+   docker exec "$(docker ps -q --filter label=com.docker.compose.project=agent-room --filter label=com.docker.compose.service=synapse)" \
+     python -c 'import urllib.request as u; print(u.urlopen(u.Request("http://10.231.218.2:8090/_matrix/push/v1/notify", data=b"{\"notification\":{\"devices\":[{\"pushkey\":\"check\"}]}}", headers={"Content-Type": "application/json"}), timeout=5).read())'
+   ```
+
+钥匙不对时控制面起不来，`control-plane-reload` 等健康检查会失败：把 `push` 删掉再跑一次 `control-plane-reload` 就回到没开的样子。关掉推送也是这样；Synapse 下次重建前还接在 `push` 上，不碍事。
+
 ## 自动备份与恢复演练
 
 `backup.rpoMinutes` 只允许 1–15 分钟。内置 PostgreSQL 会持续归档 WAL，并以相同周期强制切换 WAL；生产主机还必须安装 systemd timer，以相同周期跑一次定时备份（[specs/backups/design.md](../../specs/backups/design.md)）：
@@ -246,7 +290,7 @@ sudo python3 tools/production.py capacity-report-schedule-install --issue-reposi
 
 ## 伸缩边界
 
-- `capacity.controlPlaneReplicas > 1`：由 Caddy 对 Compose DNS 返回的控制平面副本负载均衡；
+- `capacity.controlPlaneReplicas > 1`：由 Caddy 对 Compose DNS 返回的控制平面副本负载均衡；打开网络 Agent 或 iOS 推送时只能是 1；
 - `capacity.synapseWorkers > 0`：启用 Redis、复制监听和独立 Generic Worker，将同步类请求分配给 Worker；
 - 数据库或对象存储需要独立生命周期时，切换为 `external`，不要复制业务数据库逻辑；
 - 当前证据不支持引入 Kubernetes。只有多主机调度成为实测瓶颈后才重新评估。

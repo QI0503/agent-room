@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "inputs": {
-    "Cargo.lock": "05cb1e32de43628d14ece6a7a6e6b727d856aa8b927ae4449c50c4708d3e6769",
+    "Cargo.lock": "b7f83df5d4b825df8dd553a89cd52cb0fbcb51acafbbdece2d27ebe5eea41cbf",
     "pnpm-lock.yaml": "f113a1cc754ea537fbb17fdc22f9bdd8915e5aecebcd8dfe991652c2663e0a27"
   },
   "dependencies": [

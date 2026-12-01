@@ -290,6 +290,7 @@ dependencies = [
  "axum-extra",
  "base64 0.22.1",
  "futures-util",
+ "jsonwebtoken",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",

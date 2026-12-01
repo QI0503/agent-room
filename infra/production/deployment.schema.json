@@ -247,9 +247,54 @@
           "maxLength": 2048
         }
       }
+    },
+    "push": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "iOS 推送（specs/ios-app/push.md）；不写就是没开。打开时 capacity.controlPlaneReplicas 必须为 1。",
+      "required": ["apns"],
+      "properties": {
+        "apns": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["keyId", "teamId", "keyFile"],
+          "properties": {
+            "keyId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9]{10}$",
+              "description": "Apple Developer 里那把 APNs 钥匙的 Key ID。"
+            },
+            "teamId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9]{10}$",
+              "description": "开发者团队的 Team ID。"
+            },
+            "topic": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9.-]{1,155}$",
+              "default": "dev.agent-room.ios",
+              "description": "应用标识。"
+            },
+            "keyFile": {
+              "$ref": "#/$defs/absoluteHostPath",
+              "description": "下载的 .p8，只许所有者读；渲染时导入成 secret push_apns_key。"
+            }
+          }
+        }
+      }
     }
   },
   "allOf": [
+    {
+      "if": { "required": ["push"] },
+      "then": {
+        "properties": {
+          "capacity": {
+            "properties": { "controlPlaneReplicas": { "const": 1 } }
+          }
+        }
+      }
+    },
     {
       "if": {
         "properties": {

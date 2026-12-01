@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import ipaddress
 import json
 import os
 import base64
@@ -14,6 +15,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.error import URLError
+from urllib.parse import urlparse
 import uuid
 
 from tools.prodops.config import (
@@ -31,6 +33,9 @@ from tools.prodops.render import (
     CONTAINER_CONFIG_DIRECTORY_MODE,
     CONTAINER_CONFIG_FILE_MODE,
     PRIVATE_DIRECTORY_MODE,
+    PUSH_GATEWAY_ADDRESS,
+    PUSH_GATEWAY_URL,
+    PUSH_NETWORK_SUBNET,
     DeploymentPaths,
     _generated_config_digest,
     control_plane_database_connections,
@@ -91,6 +96,24 @@ REQUIRED_COMPOSE_VARIABLES = frozenset(
         "KEYCLOAK_DB_USER",
     }
 )
+
+
+def write_apns_key(path: Path, *, newline: str = "\n") -> str:
+    """写一份假的 .p8（PEM 包着的、像 PKCS#8 的 DER），只许所有者读；回规整以后的内容。"""
+
+    der = bytes([0x30, 0x81, 0x87]) + os.urandom(135)
+    body = base64.b64encode(der).decode("ascii")
+    lines = ["-----BEGIN PRIVATE KEY-----", *(body[i : i + 64] for i in range(0, len(body), 64)), "-----END PRIVATE KEY-----"]
+    # Apple 下载的文件末尾没有换行。
+    path.write_bytes(newline.join(lines).encode("ascii"))
+    path.chmod(0o600)
+    return "\n".join(lines)
+
+
+def push_config_value(key_file: Path) -> dict[str, object]:
+    value = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    value["push"] = {"apns": {"keyId": "ABC123DEFG", "teamId": "BU45348SS5", "keyFile": str(key_file)}}
+    return value
 
 
 def open_email_config(password_file: Path) -> DeploymentConfig:
@@ -483,6 +506,46 @@ class ProductionConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(DeploymentConfigError, "controlPlaneReplicas 必须为 1"):
             DeploymentConfig.from_mapping(value)
 
+    def test_push_is_off_unless_apns_is_configured(self) -> None:
+        self.assertIsNone(load_deployment_config(EXAMPLE).push)
+        self.assertIsNone(load_deployment_config(EXTERNAL_EXAMPLE).push)
+
+        value = push_config_value(Path("/etc/agent-room/AuthKey_ABC123DEFG.p8"))
+        apns = DeploymentConfig.from_mapping(value).push.apns
+        self.assertEqual(
+            (apns.key_id, apns.team_id, apns.topic, apns.key_file),
+            ("ABC123DEFG", "BU45348SS5", "dev.agent-room.ios", "/etc/agent-room/AuthKey_ABC123DEFG.p8"),
+        )
+        value["push"]["apns"]["topic"] = "dev.example.agent-room"
+        self.assertEqual(DeploymentConfig.from_mapping(value).push.apns.topic, "dev.example.agent-room")
+
+    def test_push_apns_rejects_missing_unknown_and_malformed_fields(self) -> None:
+        def rejected(change, message: str) -> None:
+            value = push_config_value(Path("/etc/agent-room/AuthKey_ABC123DEFG.p8"))
+            change(value["push"], value["push"]["apns"])
+            with self.assertRaisesRegex(DeploymentConfigError, message):
+                DeploymentConfig.from_mapping(value)
+
+        for field in ("keyId", "teamId", "keyFile"):
+            rejected(lambda push, apns, field=field: apns.pop(field), field)
+        rejected(lambda push, apns: push.pop("apns"), "push 要写 apns")
+        rejected(lambda push, apns: push.update({"fcm": {}}), "push 包含未知字段：fcm")
+        rejected(lambda push, apns: apns.update({"keyPath": "/k.p8"}), "push.apns 包含未知字段：keyPath")
+        # 控制面只认 Apple 给的 10 个字母数字。
+        for key_id in ("ABC123DEF", "ABC123DEFGH", "ABC-23DEFG", "ABC123DEFé"):
+            rejected(lambda push, apns, key_id=key_id: apns.update({"keyId": key_id}), "push.apns.keyId")
+        rejected(lambda push, apns: apns.update({"teamId": "team"}), "push.apns.teamId")
+        rejected(lambda push, apns: apns.update({"topic": "dev agent room"}), "push.apns.topic")
+        rejected(lambda push, apns: apns.update({"keyFile": "AuthKey.p8"}), "push.apns.keyFile")
+        rejected(lambda push, apns: apns.update({"keyId": 1234567890}), "keyId")
+
+    def test_push_requires_a_single_control_plane_replica(self) -> None:
+        value = push_config_value(Path("/etc/agent-room/AuthKey_ABC123DEFG.p8"))
+        value["capacity"]["controlPlaneReplicas"] = 2
+        # 控制面固定在内部网络 push 的一个地址上，几个副本分不了。
+        with self.assertRaisesRegex(DeploymentConfigError, "打开 push 时 capacity.controlPlaneReplicas 必须为 1"):
+            DeploymentConfig.from_mapping(value)
+
     def test_distribution_url_is_optional_and_requires_https(self) -> None:
         value = json.loads(EXAMPLE.read_text(encoding="utf-8"))
         distribution = DeploymentConfig.from_mapping(value).distribution
@@ -591,6 +654,41 @@ class ProductionRenderingTests(unittest.TestCase):
 
         with self.assertRaisesRegex(SecretStoreError, "权限过宽"):
             self.secrets.import_file("identity_smtp_password", source)
+
+    def test_apns_key_import_accepts_only_a_pem_private_key(self) -> None:
+        source = Path(self.temporary.name) / "AuthKey_ABC123DEFG.p8"
+        # 在 Windows 上转存过的 .p8 是 CRLF：照收，存成 LF。
+        pem = write_apns_key(source, newline="\r\n")
+        self.secrets.import_file("push_apns_key", source)
+        self.assertEqual(self.secrets.read("push_apns_key"), pem)
+        self.assertEqual(self.secrets.path("push_apns_key").read_bytes(), (pem + "\n").encode("ascii"))
+
+        body = pem.splitlines()[1]
+        not_der = base64.b64encode(b"\x02" * 64).decode("ascii")
+        for content in (
+            "not-a-key",
+            pem.replace("PRIVATE KEY", "EC PRIVATE KEY"),
+            pem.replace(body, "@@@@"),
+            f"-----BEGIN PRIVATE KEY-----\n{not_der}\n-----END PRIVATE KEY-----",
+            "-----BEGIN PRIVATE KEY-----\n-----END PRIVATE KEY-----",
+        ):
+            source.write_text(content, encoding="ascii")
+            with self.assertRaisesRegex(SecretStoreError, "push_apns_key"):
+                self.secrets.import_file("push_apns_key", source)
+        self.assertEqual(self.secrets.read("push_apns_key"), pem)
+        # 别的导入 Secret 照旧只许一行。
+        source.write_text(pem, encoding="ascii")
+        with self.assertRaisesRegex(SecretStoreError, "只有一行"):
+            self.secrets.import_file("identity_smtp_password", source)
+
+    @unittest.skipIf(os.name == "nt", "Windows 不提供生产 POSIX 权限语义")
+    def test_apns_key_import_rejects_group_readable_source(self) -> None:
+        source = Path(self.temporary.name) / "AuthKey_ABC123DEFG.p8"
+        write_apns_key(source)
+        source.chmod(0o644)
+
+        with self.assertRaisesRegex(SecretStoreError, "权限过宽"):
+            self.secrets.import_file("push_apns_key", source)
 
     @unittest.skipIf(os.name == "nt", "Windows 不提供生产 POSIX 权限语义")
     def test_container_secrets_are_read_only_inside_private_directory(self) -> None:
@@ -1245,6 +1343,150 @@ class ProductionRenderingTests(unittest.TestCase):
             "      AGENT_ROOM_NETWORK_AGENT_SHARED_SOURCES: ${AGENT_ROOM_NETWORK_AGENT_SHARED_SOURCES:-}\n",
             compose,
         )
+
+    def test_push_is_off_by_default_and_touches_no_container(self) -> None:
+        render_deployment(self.config, self.paths, self.secrets)
+        environment = self.paths.compose_environment.read_text(encoding="utf-8")
+        homeserver = self.paths.generated.joinpath("synapse", "homeserver.yaml").read_text(encoding="utf-8")
+        override = json.loads(self.paths.worker_override.read_text(encoding="utf-8"))
+
+        self.assertIn("AGENT_ROOM_PUSH_ENABLED=false\n", environment)
+        for variable in (
+            "AGENT_ROOM_PUSH_APNS_KEY_ID",
+            "AGENT_ROOM_PUSH_APNS_TEAM_ID",
+            "AGENT_ROOM_PUSH_APNS_TOPIC",
+            "AGENT_ROOM_PUSH_APNS_KEY_FILE",
+            "AGENT_ROOM_PUSH_GATEWAY_URL",
+        ):
+            self.assertIn(f"\n{variable}=\n", environment)
+        # 没开时 Synapse 的配置和以前一样，谁也不接到 push 上，也不挂钥匙（secret 文件不存在）。
+        self.assertNotIn("ip_range_whitelist", homeserver)
+        self.assertEqual(override, {"services": {}})
+        self.assertFalse(self.secrets.path("push_apns_key").exists())
+
+    def test_push_key_is_imported_and_push_reaches_control_plane_and_synapse(self) -> None:
+        source = Path(self.temporary.name) / "AuthKey_ABC123DEFG.p8"
+        pem = write_apns_key(source)
+        config = DeploymentConfig.from_mapping(push_config_value(source.resolve()))
+
+        ProductionRuntime(config, self.paths).prepare(generate_signing_key=False)
+
+        self.assertEqual(self.secrets.read("push_apns_key"), pem)
+        if os.name != "nt":
+            self.assertEqual(
+                stat.S_IMODE(self.secrets.path("push_apns_key").stat().st_mode),
+                CONTAINER_SECRET_FILE_MODE,
+            )
+        environment = self.paths.compose_environment.read_text(encoding="utf-8")
+        self.assertNotIn(pem.splitlines()[1], environment)
+        for line in (
+            "AGENT_ROOM_PUSH_ENABLED=true",
+            "AGENT_ROOM_PUSH_APNS_KEY_ID=ABC123DEFG",
+            "AGENT_ROOM_PUSH_APNS_TEAM_ID=BU45348SS5",
+            "AGENT_ROOM_PUSH_APNS_TOPIC=dev.agent-room.ios",
+            "AGENT_ROOM_PUSH_APNS_KEY_FILE=/run/secrets/push_apns_key",
+            # 控制面启动时要求这个路径（apps/control-plane/src/config.rs 的 read_push_config）。
+            "AGENT_ROOM_PUSH_GATEWAY_URL=http://10.231.218.2:8090/_matrix/push/v1/notify",
+        ):
+            self.assertIn(f"\n{line}\n", environment)
+
+        homeserver = self.paths.generated.joinpath("synapse", "homeserver.yaml").read_text(encoding="utf-8")
+        # Synapse 默认不许往私有地址发 pusher 的请求，只给控制面在 push 上的地址开口子。
+        self.assertIn('\nip_range_whitelist:\n  - "10.231.218.2/32"\n', homeserver)
+        self.assertNotIn("ip_range_blacklist", homeserver)
+        # 推送由主进程发。哪天写了 pusher_instances，那个 Worker 也要接到 push 上。
+        self.assertNotIn("pusher_instances", homeserver)
+        self.assertNotIn("start_pushers", homeserver)
+
+        override = json.loads(self.paths.worker_override.read_text(encoding="utf-8"))
+        self.assertEqual(
+            override["services"],
+            {
+                "control-plane": {
+                    "networks": {"push": {"ipv4_address": "10.231.218.2"}},
+                    "secrets": ["push_apns_key"],
+                },
+                "synapse": {"networks": ["push"]},
+            },
+        )
+
+    def test_push_with_synapse_workers_attaches_only_the_main_process(self) -> None:
+        value = push_config_value(Path("/etc/agent-room/AuthKey_ABC123DEFG.p8"))
+        value["capacity"]["synapseWorkers"] = 2
+        render_deployment(DeploymentConfig.from_mapping(value), self.paths, self.secrets)
+        override = json.loads(self.paths.worker_override.read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            set(override["services"]),
+            {"control-plane", "synapse", "synapse-worker-1", "synapse-worker-2"},
+        )
+        for worker in ("synapse-worker-1", "synapse-worker-2"):
+            self.assertEqual(override["services"][worker]["networks"], ["backend"])
+            worker_config = self.paths.generated.joinpath(
+                "synapse", "workers", f"worker-{worker[-1]}.yaml"
+            ).read_text(encoding="utf-8")
+            self.assertIn("worker_app: synapse.app.generic_worker\n", worker_config)
+            self.assertNotIn("pusher", worker_config)
+        self.assertEqual(override["services"]["synapse"], {"networks": ["push"]})
+
+    def test_push_network_in_compose_matches_the_rendered_gateway(self) -> None:
+        compose = (ROOT / "infra" / "production" / "compose.yaml").read_text(encoding="utf-8")
+        networks = compose.split("\nnetworks:\n", 1)[1].split("\n\n", 1)[0]
+        block = networks.split("\n  push:\n", 1)[1]
+
+        self.assertIn("    internal: true\n", block)
+        subnet = ipaddress.ip_network(re.search(r"- subnet: (\S+)", block).group(1))
+        dynamic = ipaddress.ip_network(re.search(r"\bip_range: (\S+)", block).group(1))
+        address = ipaddress.ip_address(PUSH_GATEWAY_ADDRESS)
+        self.assertEqual(str(subnet), PUSH_NETWORK_SUBNET)
+        self.assertIn(address, subnet)
+        self.assertNotEqual(address, next(subnet.hosts()), "第一个地址是网桥自己的")
+        # 自动分的地址落不到控制面的固定地址上：先起来的 Synapse 占了它，控制面就起不来。
+        self.assertTrue(dynamic.subnet_of(subnet))
+        self.assertNotIn(address, dynamic)
+        gateway = urlparse(PUSH_GATEWAY_URL)
+        self.assertEqual((gateway.scheme, gateway.hostname, gateway.port), ("http", PUSH_GATEWAY_ADDRESS, 8090))
+        self.assertEqual(gateway.path, "/_matrix/push/v1/notify")
+
+        self.assertIn(
+            "\n  push_apns_key:\n    file: ${AGENT_ROOM_STATE_DIR}/secrets/push_apns_key\n", compose
+        )
+        control_plane = compose.split("\n  control-plane:\n", 1)[1].split("\n\n", 1)[0]
+        for variable, default in (
+            ("AGENT_ROOM_PUSH_ENABLED", "false"),
+            ("AGENT_ROOM_PUSH_APNS_KEY_ID", ""),
+            ("AGENT_ROOM_PUSH_APNS_TEAM_ID", ""),
+            ("AGENT_ROOM_PUSH_APNS_TOPIC", ""),
+            ("AGENT_ROOM_PUSH_APNS_KEY_FILE", ""),
+            ("AGENT_ROOM_PUSH_GATEWAY_URL", ""),
+        ):
+            self.assertIn(f"\n      {variable}: ${{{variable}:-{default}}}\n", control_plane)
+        # compose.yaml 里控制面和 Synapse 都不直接接 push：固定地址分不给几个控制面副本，
+        # 没开推送时也没有钥匙可挂。打开推送时由渲染出的 compose.workers.json 接上。
+        for service in ("control-plane", "synapse"):
+            service_block = compose.split(f"\n  {service}:\n", 1)[1].split("\n\n", 1)[0]
+            self.assertTrue(service_block.endswith("\n    networks: [backend]"), service)
+
+    def test_push_gateway_answers_404_on_every_public_domain(self) -> None:
+        for site in ("redirect", "static"):
+            value = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+            value["public"]["site"] = site
+            config = DeploymentConfig.from_mapping(value)
+            render_deployment(config, self.paths, self.secrets)
+            caddyfile = self.paths.generated.joinpath("caddy", "Caddyfile").read_text(encoding="utf-8")
+
+            def block(domain: str) -> str:
+                return caddyfile.split(f"\n{domain} {{\n", 1)[1].split("\n}\n", 1)[0]
+
+            api = block(config.public.api_domain)
+            self.assertIn("\trespond /_matrix/push/* 404\n", api)
+            app = block(config.public.app_domain)
+            push = "\thandle /_agent-room/api/_matrix/push/* {\n\t\trespond 404\n\t}\n"
+            self.assertIn(push, app)
+            self.assertLess(app.index(push), app.index("\thandle_path /_agent-room/api/* {"))
+            # 只有网页的同源入口去掉前缀再转给控制面；别处转过去的路径照原样，到不了 /_matrix/push/。
+            self.assertEqual(caddyfile.count("handle_path "), 1)
+            self.assertNotIn("_matrix/push", block(config.public.server_name))
 
     def test_new_compose_variables_have_defaults_so_the_pre_deploy_backup_still_runs(self) -> None:
         compose = (ROOT / "infra" / "production" / "compose.yaml").read_text(encoding="utf-8")

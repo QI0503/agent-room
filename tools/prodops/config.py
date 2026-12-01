@@ -24,6 +24,11 @@ REGISTRATION_MODES: Final = frozenset({"closed", "open-email"})
 SMTP_ENCRYPTION_MODES: Final = frozenset({"starttls", "ssl"})
 # 裸域（serverName）上出什么：跳到网页，或者 agentroom.chat 的静态网站（specs/site-discovery/design.md）。
 PUBLIC_SITE_MODES: Final = frozenset({"redirect", "static"})
+# APNs 钥匙的 Key ID 和团队的 Team ID 都是 Apple 给的 10 个字母数字；主题是应用标识。规矩和控制面启动时
+# 的校验一样（apps/control-plane/src/config.rs 的 read_push_config）。
+APPLE_ID: Final = re.compile(r"[A-Za-z0-9]{10}")
+APNS_TOPIC: Final = re.compile(r"[A-Za-z0-9.-]{1,155}")
+DEFAULT_APNS_TOPIC: Final = "dev.agent-room.ios"
 
 
 class DeploymentConfigError(ValueError):
@@ -228,6 +233,23 @@ class DistributionConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ApnsConfig:
+    """Apple Developer 里建的 APNs 钥匙。`.p8` 渲染时导入成 secret `push_apns_key`。"""
+
+    key_id: str
+    team_id: str
+    topic: str
+    key_file: str
+
+
+@dataclass(frozen=True, slots=True)
+class PushConfig:
+    """iOS 推送（specs/ios-app/push.md“部署”）。部署配置里不写 push 就是没开。"""
+
+    apns: ApnsConfig
+
+
+@dataclass(frozen=True, slots=True)
 class DeploymentConfig:
     schema_version: int
     project_name: str
@@ -240,6 +262,7 @@ class DeploymentConfig:
     identity: IdentityConfig
     distribution: DistributionConfig
     network_agents: NetworkAgentsConfig
+    push: PushConfig | None = None
 
     @classmethod
     def from_mapping(cls, value: object) -> "DeploymentConfig":
@@ -259,6 +282,7 @@ class DeploymentConfig:
                 "identity",
                 "distribution",
                 "networkAgents",
+                "push",
             },
             "根配置",
         )
@@ -279,6 +303,14 @@ class DeploymentConfig:
                 "打开 networkAgents 时 capacity.controlPlaneReplicas 必须为 1："
                 "网络 Agent 的加密存储不能被多个副本同时打开。"
             )
+        push = _parse_push(root.get("push"))
+        # 推送网关固定在内部网络 push 的一个地址上（Synapse 只许往这个地址发），批次和提示也只在
+        # 一个控制面的内存里（specs/ios-app/push.md 的“以后”）。
+        if push is not None and capacity.control_plane_replicas > 1:
+            raise DeploymentConfigError(
+                "打开 push 时 capacity.controlPlaneReplicas 必须为 1："
+                "推送网关固定在内部网络的一个地址上，推送的批次和提示也只在一个控制面的内存里。"
+            )
         return cls(
             schema_version=schema_version,
             project_name=project_name,
@@ -291,6 +323,7 @@ class DeploymentConfig:
             identity=_parse_identity(root.get("identity")),
             distribution=_parse_distribution(root.get("distribution")),
             network_agents=network_agents,
+            push=push,
         )
 
     @property
@@ -649,6 +682,36 @@ def _parse_download_url(source: dict[str, object], key: str) -> str | None:
     if not isinstance(raw_url, str):
         raise DeploymentConfigError(f"distribution.{key} 必须是 HTTPS URL。")
     return _https_url(raw_url, f"distribution.{key}")
+
+
+def _parse_push(value: object) -> PushConfig | None:
+    if value is None:
+        return None
+    source = _mapping(value, "push")
+    _reject_unknown(source, {"apns"}, "push")
+    if "apns" not in source:
+        raise DeploymentConfigError("push 要写 apns；不开推送就把 push 整个删掉。")
+    apns = _mapping(source["apns"], "push.apns")
+    _reject_unknown(apns, {"keyId", "teamId", "topic", "keyFile"}, "push.apns")
+    key_id = _text(apns, "keyId")
+    if not APPLE_ID.fullmatch(key_id):
+        raise DeploymentConfigError(
+            "push.apns.keyId 是 Apple 给的 10 个字母数字（Apple Developer 里那把钥匙的 Key ID）。"
+        )
+    team_id = _text(apns, "teamId")
+    if not APPLE_ID.fullmatch(team_id):
+        raise DeploymentConfigError("push.apns.teamId 是 Apple 给的 10 个字母数字（开发者团队的 Team ID）。")
+    topic = _optional_text(apns, "topic", DEFAULT_APNS_TOPIC)
+    if not APNS_TOPIC.fullmatch(topic):
+        raise DeploymentConfigError("push.apns.topic 是应用标识，比如 dev.agent-room.ios。")
+    return PushConfig(
+        apns=ApnsConfig(
+            key_id=key_id,
+            team_id=team_id,
+            topic=topic,
+            key_file=_absolute_host_path(_text(apns, "keyFile"), "push.apns.keyFile"),
+        )
+    )
 
 
 def _parse_smtp(value: object) -> SmtpConfig:

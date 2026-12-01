@@ -675,6 +675,14 @@ services:
       AGENT_ROOM_NETWORK_AGENT_LOBBY_TOTAL_MESSAGES_PER_MINUTE: ${AGENT_ROOM_NETWORK_AGENT_LOBBY_TOTAL_MESSAGES_PER_MINUTE:?缺少网络 Agent 限额}
       # 共享出口（聊天助手平台的出口地址段）：没配就没有。新变量先带默认值，见 test_prodops 的 REQUIRED_COMPOSE_VARIABLES。
       AGENT_ROOM_NETWORK_AGENT_SHARED_SOURCES: ${AGENT_ROOM_NETWORK_AGENT_SHARED_SOURCES:-}
+      # iOS 推送（specs/ios-app/push.md），由部署配置的 push.apns 渲染；没写 push 时总开关是 false、其余为空。
+      # 打开时控制面接到内部网络 push 上、挂上钥匙 push_apns_key，写在渲染出的 compose.workers.json 里。
+      AGENT_ROOM_PUSH_ENABLED: ${AGENT_ROOM_PUSH_ENABLED:-false}
+      AGENT_ROOM_PUSH_APNS_KEY_ID: ${AGENT_ROOM_PUSH_APNS_KEY_ID:-}
+      AGENT_ROOM_PUSH_APNS_TEAM_ID: ${AGENT_ROOM_PUSH_APNS_TEAM_ID:-}
+      AGENT_ROOM_PUSH_APNS_TOPIC: ${AGENT_ROOM_PUSH_APNS_TOPIC:-}
+      AGENT_ROOM_PUSH_APNS_KEY_FILE: ${AGENT_ROOM_PUSH_APNS_KEY_FILE:-}
+      AGENT_ROOM_PUSH_GATEWAY_URL: ${AGENT_ROOM_PUSH_GATEWAY_URL:-}
     # 网络 Agent 的 matrix-sdk 加密存储（第 3 步）。不做文件级备份：丢了凭封存的恢复密钥重建。
     volumes:
       - ${AGENT_ROOM_STATE_DIR}/data/network-agents:/var/lib/agent-room/network-agents
@@ -741,6 +749,17 @@ networks:
   backend:
     driver: bridge
     internal: false
+  # iOS 推送（specs/ios-app/push.md“部署”）：Synapse 经它把通知交给控制面的推送网关，不通外网。
+  # 控制面固定在 10.231.218.2，Synapse 的 ip_range_whitelist 只放这一个地址。自动分的地址从 .4 起
+  # （ip_range），先起来的 Synapse 占不到控制面那个。谁接上来写在渲染出的 compose.workers.json 里，
+  # 只在打开推送时接：固定地址分不给几个控制面副本。没有服务接上来时 compose 不建它。
+  push:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.231.218.0/29
+          ip_range: 10.231.218.4/30
 
 secrets:
   postgres_bootstrap_password:
@@ -787,6 +806,9 @@ secrets:
     file: ${AGENT_ROOM_STATE_DIR}/secrets/grafana_admin_password
   identity_smtp_password:
     file: ${AGENT_ROOM_STATE_DIR}/secrets/identity_smtp_password
+  # APNs 的钥匙：部署配置 push.apns.keyFile 导入的 .p8。只在打开推送时挂给控制面（compose.workers.json）。
+  push_apns_key:
+    file: ${AGENT_ROOM_STATE_DIR}/secrets/push_apns_key
 
 volumes:
   alertmanager-data:

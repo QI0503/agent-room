@@ -2039,6 +2039,7 @@ struct Harness {
     matrix: Arc<ScriptedMatrix>,
     encrypted: Arc<FakeEncrypted>,
     rooms: Arc<FakeRetirement>,
+    push: Arc<push::RecordingPush>,
 }
 
 fn harness() -> Harness {
@@ -2064,6 +2065,7 @@ fn harness_with(agents: FakeAgents, encrypted_clients: bool) -> Harness {
         log: agents.log.clone(),
         ..FakeEncrypted::default()
     });
+    let push = Arc::new(push::RecordingPush::default());
     let gateway = NetworkGateway::new(NetworkGatewayDependencies {
         agents: agents.clone(),
         owned_rooms: agents.clone(),
@@ -2079,6 +2081,7 @@ fn harness_with(agents: FakeAgents, encrypted_clients: bool) -> Harness {
             started: tokio::time::Instant::now(),
         }),
         encrypted: encrypted_clients.then(|| encrypted.clone() as Arc<dyn EncryptedSessions>),
+        push: push.clone(),
     });
     Harness {
         gateway,
@@ -2089,6 +2092,7 @@ fn harness_with(agents: FakeAgents, encrypted_clients: bool) -> Harness {
         matrix,
         encrypted,
         rooms,
+        push,
     }
 }
 
@@ -2109,6 +2113,7 @@ fn restarted(harness: &Harness) -> NetworkGateway {
             started: tokio::time::Instant::now(),
         }),
         encrypted: Some(harness.encrypted.clone() as Arc<dyn EncryptedSessions>),
+        push: harness.push.clone(),
     })
 }
 
@@ -4899,5 +4904,6 @@ mod knocks;
 mod notices;
 mod pins;
 mod presence;
+mod push;
 mod rooms;
 mod viewing;

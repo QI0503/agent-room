@@ -1,6 +1,7 @@
 mod account_deletion;
 mod agent_matrix_device_retry;
 mod agent_room_departures;
+mod apns;
 mod client_address;
 mod config;
 mod content_cleanup;
@@ -18,6 +19,7 @@ mod operational_metrics;
 mod project_room_checks;
 mod public_room_activity;
 mod public_watch;
+mod push_delivery;
 mod request_regions;
 mod room_excerpt_cleanup;
 mod runtime;
@@ -71,7 +73,7 @@ use agent_room_application::{
     },
     network_agents::{NetworkAgentDependencies, NetworkAgentService},
     ports::{
-        ContentMembershipAuthorizer, MatrixAgentLocalpart, MatrixRoomAuthorityGateway,
+        ApnsGateway, ContentMembershipAuthorizer, MatrixAgentLocalpart, MatrixRoomAuthorityGateway,
         MatrixUserId, NetworkSourceWeights, OidcResult, PortFuture, SecretValue, SignInAccount,
         SignInSessionTermination, UniformSourceWeights,
     },
@@ -89,6 +91,7 @@ use agent_room_application::{
     public_lobby_entry::{PublicLobbyEntryDependencies, PublicLobbyEntryService},
     public_room_activity::{PublicRoomActivityDependencies, PublicRoomActivityService},
     public_room_directory::{PublicRoomDirectoryDependencies, PublicRoomDirectoryService},
+    push::{PushDependencies, PushService, PushSettings, PushUseCases},
     room_excerpts::{RoomExcerptCleanupService, RoomExcerptDependencies, RoomExcerptService},
     room_live::{RoomLiveViewDependencies, RoomLiveViewService},
     rooms::{
@@ -111,6 +114,7 @@ use agent_room_matrix_provisioning_adapter::{
     MatrixApplicationServiceProvisioner, SynapseAccountLifecycleConfiguration,
     SynapseAccountLifecycleGateway,
 };
+use agent_room_message_crypto_adapter::PushPreviewCrypto;
 use agent_room_postgres_adapter::PostgresRepositories;
 use axum::{
     Router,
@@ -179,6 +183,8 @@ struct IdentityRuntime {
     room_excerpt_cleanup: room_excerpt_cleanup::RoomExcerptCleanupWorker,
     /// 只在网络 Agent 总开关打开时运行。
     network_agent_cleanup: Option<network_agent_cleanup::NetworkAgentCleanupWorker>,
+    /// iOS 推送：每半秒把到点的推出去。只在部署开了推送时运行。
+    push_delivery: Option<push_delivery::PushDeliveryWorker>,
 }
 
 struct AgentFeatureHttpStates {
@@ -239,6 +245,8 @@ struct AgentFeatureDependencies {
     content_authorizer: Arc<dyn ContentMembershipAuthorizer>,
     content: Arc<dyn agent_room_application::content::ContentUseCases>,
     public_rooms: PublicRoomShared,
+    /// iOS 推送：网络 Agent 发完消息由控制面自己报“点了谁”。
+    push: Arc<dyn PushUseCases>,
 }
 
 /// 发现页、分享页和网络 Agent 找公开房间共用的目录和限流。
@@ -326,6 +334,7 @@ pub async fn run() -> Result<(), StartupError> {
         project_room_checks,
         room_excerpt_cleanup,
         network_agent_cleanup,
+        push_delivery,
     } = identity_runtime;
     let app = build_router(
         runtime.readiness.clone(),
@@ -360,6 +369,9 @@ pub async fn run() -> Result<(), StartupError> {
     project_room_checks.shutdown().await;
     room_excerpt_cleanup.shutdown().await;
     if let Some(worker) = network_agent_cleanup {
+        worker.shutdown().await;
+    }
+    if let Some(worker) = push_delivery {
         worker.shutdown().await;
     }
     runtime.shutdown().await;
@@ -499,6 +511,7 @@ async fn build_identity_router(
     let public_rooms =
         build_public_room_shared(config, &repositories, &matrix_identities, &system_runtime);
     let agent_dependencies = AgentFeatureDependencies {
+        push: build_push(config, &repositories, &matrix_identities, &system_runtime)?,
         repositories: repositories.clone(),
         system_runtime: system_runtime.clone(),
         secrets: secrets.clone(),
@@ -538,7 +551,64 @@ async fn build_identity_router(
         project_room_checks,
         room_excerpt_cleanup: start_room_excerpt_cleanup(&agent_dependencies),
         network_agent_cleanup: network_agents.cleanup,
+        push_delivery: start_push_delivery(&agent_dependencies),
     })
+}
+
+/// 推送的后台：只在部署开了推送时运行。
+fn start_push_delivery(
+    dependencies: &AgentFeatureDependencies,
+) -> Option<push_delivery::PushDeliveryWorker> {
+    dependencies
+        .push
+        .available()
+        .then(|| push_delivery::PushDeliveryWorker::start(dependencies.push.clone()))
+}
+
+/// iOS 推送（`specs/ios-app/push.md`）。没开时照样建一个关着的服务：接口回“没开”，网关回认不出。
+fn build_push(
+    config: &ControlPlaneConfig,
+    repositories: &Arc<PostgresRepositories>,
+    matrix_identities: &Arc<MatrixApplicationServiceProvisioner>,
+    system_runtime: &Arc<SystemRuntime>,
+) -> Result<Arc<dyn PushUseCases>, StartupError> {
+    let (settings, apns): (PushSettings, Arc<dyn ApnsGateway>) = match &config.push.delivery {
+        None => (PushSettings::disabled(), Arc::new(apns::ApnsDisabled)),
+        Some(delivery) => {
+            let invalid = |error: apns::ApnsSetupError| {
+                StartupError::new("startup.invalid_push_config", error.to_string())
+            };
+            let client = apns::ApnsClient::new(
+                apns::ApnsSettings {
+                    key_id: delivery.key_id.clone(),
+                    team_id: delivery.team_id.clone(),
+                    topic: delivery.topic.clone(),
+                    key_pem: delivery.key.expose().to_owned(),
+                },
+                apns::ApnsHosts::apple().map_err(invalid)?,
+                system_runtime.clone(),
+            )
+            .map_err(invalid)?;
+            (
+                PushSettings {
+                    enabled: true,
+                    app_id: delivery.topic.clone(),
+                    gateway_url: delivery.gateway_url.to_string(),
+                },
+                Arc::new(client),
+            )
+        }
+    };
+    Ok(Arc::new(PushService::new(PushDependencies {
+        settings,
+        devices: repositories.clone(),
+        directory: repositories.clone(),
+        matrix: matrix_identities.clone(),
+        sealer: Arc::new(PushPreviewCrypto),
+        apns,
+        clock: system_runtime.clone(),
+        ids: system_runtime.clone(),
+    })))
 }
 
 /// 不登录也能看公开大厅（specs/public-lobby-watch/design.md）。跟着网络 Agent 的总开关走：
@@ -644,6 +714,14 @@ fn personal_routes(
         .merge(account_encryption_routes(config, dependencies))
         .merge(desktop_matrix_session_routes(config, dependencies))
         .merge(computer_grant_routes(config, dependencies))
+        .merge(features::push::router(features::push::PushHttpState::new(
+            dependencies.push.clone(),
+            dependencies.authentication.clone(),
+            dependencies.devices.clone(),
+            dependencies.secrets.clone(),
+            &config.authentication.frontend_origin,
+            &config.authentication.desktop_origins,
+        )))
         .merge(sign_out_elsewhere_routes(config, dependencies)?))
 }
 
@@ -1951,6 +2029,7 @@ fn build_network_agent_routes(
             signatures: Arc::new(Ed25519AgentInstanceSignatureVerifier),
             clock: dependencies.system_runtime.clone(),
             encrypted,
+            push: dependencies.push.clone(),
         },
     ));
     let cleanup = config
@@ -1977,7 +2056,8 @@ fn build_network_agent_routes(
             ),
         });
     Ok(NetworkAgentRuntime {
-        routes,
+        // Synapse 的推送网关接口也不带凭据：和网络 Agent 的接口一样挂在带凭据的 CORS 外面。
+        routes: routes.merge(features::push::gateway_router(dependencies.push.clone())),
         cleanup,
         entry,
     })

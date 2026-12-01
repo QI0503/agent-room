@@ -6,6 +6,11 @@
 
 - 2026-11-30 维护者定了两件事（下面“维护者定的”），同一天写设计、开始做。
 - 2026-11-30 P2 封存（`message-crypto-adapter` 的 `push_preview`）：测试向量放在 `packages/protocol/fixtures/push-preview-v1.json`，网页（P5）、iOS（P7）用同一份，三边逐字节对上。
+- 2026-11-30 P3、P4 控制面：
+  - 控制面：表 `push_device`（迁移 `202611300001`，没有“连续失败次数”这一列，APNs 说令牌没了就删）；用例 `application` 的 `push`（提示、批次、节流都在内存里）；库 `postgres-adapter` 的 `push`（只认 `status = 'active'` 的账户；私聊里有一方屏蔽了另一方时认不出这间房，不推）；Synapse `matrix-provisioning-adapter` 的 `push`（冒充本人时先看他在不在房间里，不在当没有人，免得应用服务替不在房间的人读到名单）；APNs `apps/control-plane/src/apns.rs`（令牌 50 分钟换一次，403 作废重签；410 和 `BadDeviceToken`、`DeviceTokenNotForTopic`、`Unregistered` 删设备）；接口 `features/push.rs`；后台 `push_delivery.rs` 每半秒一轮，只在开了推送时跑。删账户删 `push_device`，下载的数据多 `pushDevices`（不带令牌、预览公钥、`pushkey`）。
+  - 和设计不一样的：没有要封存正文的手机时 `hintId` 回 `null`（网页的校验跟着改了）；同一条报第二次不推第二遍。网络 Agent 回复的那句是谁说的从它的消息记录里找，找不到不算回复谁。
+  - 部署（`tools/prodops`、`infra/production`）：部署配置的 `push.apns` 不写就是没开，Synapse 的配置和容器原样不动。开了才往生成的 `compose.workers.json` 里给控制面和 Synapse 接上 `push` 网络、给 homeserver 写 `ip_range_whitelist`：固定地址在多个控制面副本时用不了，没开时也没有钥匙文件可挂；开了推送时部署配置不许多个控制面副本。`push` 网络另设 `ip_range: 10.231.218.4/30`，Docker 不会把 `.2` 自动分给先起来的 Synapse。推送由 Synapse 主进程发（没设 `pusher_instances`），worker 不接这个网络。Caddy 在 API 域名上 `respond /_matrix/push/* 404`，应用域名上 `/_agent-room/api/_matrix/push/*` 回 404。`render.py` 改了，发版实机验收要设备码；部署配置里的 `push` 要等这一版部署以后再写（旧的渲染不认这一段）。
+  - 看过的：单元和流程测试（`application` 的 `push_flow` 10 个、控制面接口和 APNs 假服务器）、整个 workspace 的 clippy。没看过的：真数据库、真 Synapse 的测试（标了 `#[ignore]`，要派发 `suite=all`），真 APNs（要 P8 的钥匙和真机）。
 
 ## 维护者定的（2026-11-30）
 

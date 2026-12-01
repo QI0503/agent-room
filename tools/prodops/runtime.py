@@ -97,6 +97,8 @@ class ProductionRuntime:
         smtp = self.config.identity.registration.smtp
         if smtp is not None:
             secrets.import_file("identity_smtp_password", Path(smtp.password_file))
+        if self.config.push is not None:
+            secrets.import_file("push_apns_key", Path(self.config.push.apns.key_file))
         if generate_signing_key:
             self.ensure_synapse_signing_key()
         render_deployment(self.config, self.paths, secrets)

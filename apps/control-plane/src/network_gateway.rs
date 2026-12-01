@@ -89,6 +89,7 @@ mod notices;
 mod pins;
 mod presence;
 pub(crate) mod projection;
+mod push_hints;
 mod rooms;
 mod speaking;
 #[cfg(test)]
@@ -332,6 +333,8 @@ pub(crate) struct NetworkGatewayDependencies {
     pub(crate) clock: Arc<dyn Clock>,
     /// 进过加密房间的 Agent 用的 matrix-sdk 客户端；总开关关着时没有。
     pub(crate) encrypted: Option<Arc<dyn EncryptedSessions>>,
+    /// iOS 推送：发完一条由控制面自己报“点了谁”。
+    pub(crate) push: Arc<dyn agent_room_application::push::PushUseCases>,
 }
 
 pub(crate) struct NetworkGateway {
@@ -358,6 +361,7 @@ pub(crate) struct NetworkGateway {
     typing: typing::AgentTyping,
     /// 有人敲网络 Agent 建的房间的门时叫醒它。
     knocks: knocks::KnockWatch,
+    push: push_hints::PushAnnouncer,
 }
 
 impl NetworkGateway {
@@ -366,7 +370,7 @@ impl NetworkGateway {
             agents: dependencies.agents,
             owned_rooms: dependencies.owned_rooms,
             inbox: dependencies.inbox,
-            history: dependencies.history,
+            history: dependencies.history.clone(),
             submissions: dependencies.submissions,
             matrix: dependencies.matrix,
             content: dependencies.content,
@@ -381,6 +385,10 @@ impl NetworkGateway {
             last_mentions: Mutex::new(HashMap::new()),
             typing: typing::AgentTyping::default(),
             knocks: knocks::KnockWatch::default(),
+            push: push_hints::PushAnnouncer {
+                push: dependencies.push,
+                history: dependencies.history,
+            },
         }
     }
 
@@ -416,6 +424,12 @@ impl NetworkGateway {
         everyone_allowed(draft.mentions_everyone, speaker.as_ref())?;
         let body = chat_body(submission_id, &room, speaker.as_ref(), &draft.text)?;
         let mentions = draft.mentions.clone();
+        let spoken = push_hints::SpokenMessage {
+            text: draft.text.clone(),
+            mentions: draft.mentions.clone(),
+            everyone: draft.mentions_everyone,
+            reply_to: draft.reply_to.clone(),
+        };
         let request = chat_request(&session, submission_id, room.clone(), draft, body)?;
         let catalog_id = session
             .rooms
@@ -460,6 +474,13 @@ impl NetworkGateway {
         });
         let event_id = match publication.send(&request).await {
             Ok(MessagePublicationOutcome::Published { event_id, .. }) => {
+                self.push.announce(
+                    session.network_agent_id,
+                    &session.agent_matrix_user_id,
+                    &room,
+                    event_id.as_str(),
+                    spoken,
+                );
                 Some(event_id.as_str().to_owned())
             }
             // Matrix 可能已经收下只是没回话，或正文还没绑定：带同一个 submissionId 重试即可。

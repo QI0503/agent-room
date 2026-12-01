@@ -48,8 +48,8 @@ impl MatrixApplicationServiceProvisioner {
         ))
     }
 
-    /// 只替本服务器上的用户上传；别的服务器的用户应用服务本来也冒充不了。
-    fn ensure_local_user(
+    /// 只替本服务器上的用户上传；别的服务器的用户应用服务本来也冒充不了。推送（`push.rs`）也用它。
+    pub(crate) fn ensure_local_user(
         &self,
         user_id: &MatrixUserId,
         operation: MatrixOperation,

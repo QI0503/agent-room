@@ -56,6 +56,8 @@ mod presence;
 mod private_room_unban;
 #[path = "real_synapse/public_lobby_moderation.rs"]
 mod public_lobby_moderation;
+#[path = "real_synapse/push.rs"]
+mod push;
 #[path = "real_synapse/recovery.rs"]
 mod recovery;
 #[path = "real_synapse/room_keys.rs"]

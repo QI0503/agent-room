@@ -45,7 +45,17 @@ DERIVED_SECRET_NAMES: Final = (
     "migration_database_url",
     "synapse_lifecycle_admin_token",
 )
-IMPORTED_SECRET_NAMES: Final = ("identity_smtp_password",)
+IMPORTED_SECRET_NAMES: Final = (
+    "identity_smtp_password",
+    # iOS 推送的 APNs 钥匙：部署配置 push.apns.keyFile 指的 .p8（specs/ios-app/push.md“部署”）。
+    "push_apns_key",
+)
+# 这几个是 PEM 格式的私钥，本来就是多行；别的 Secret 都只有一行。
+PEM_PRIVATE_KEY_SECRET_NAMES: Final = frozenset({"push_apns_key"})
+PEM_PRIVATE_KEY_BEGIN: Final = "-----BEGIN PRIVATE KEY-----"
+PEM_PRIVATE_KEY_END: Final = "-----END PRIVATE KEY-----"
+# 控制面读 Secret 文件时最多收 1024 字节（apps/control-plane/src/config.rs 的 MAX_TEXT_LENGTH）。
+MAX_PEM_PRIVATE_KEY_BYTES: Final = 1_024
 MAX_SECRET_BYTES: Final = 4_096
 SECRET_DIRECTORY_MODE: Final = 0o700
 # Compose 非 Swarm 模式会直接 bind-mount 源文件；父目录负责宿主隔离，文件按 Docker Secret 语义只读。
@@ -93,7 +103,7 @@ class SecretStore:
             raw = path.read_bytes()
         except FileNotFoundError as error:
             raise SecretStoreError(f"缺少 Secret 文件：{name}。") from error
-        return _decode_secret(raw, name)
+        return _decode(raw, name)
 
     def import_file(self, name: str, source: Path) -> None:
         if name not in IMPORTED_SECRET_NAMES:
@@ -103,7 +113,7 @@ class SecretStore:
         if os.name != "nt" and stat.S_IMODE(source.stat().st_mode) & 0o077:
             raise SecretStoreError(f"导入 Secret 权限过宽，必须仅所有者可读：{source}。")
         try:
-            value = _decode_secret(source.read_bytes(), name)
+            value = _decode(source.read_bytes(), name)
         except OSError as error:
             raise SecretStoreError(f"无法读取导入 Secret：{source}。") from error
         _replace_secret(self.path(name), value)
@@ -128,6 +138,40 @@ def _generate_secret(name: str) -> str:
         # 控制面要求恰好 32 字节的标准 Base64。
         return base64.b64encode(secrets.token_bytes(32)).decode("ascii")
     return secrets.token_urlsafe(48)
+
+
+def _decode(raw: bytes, name: str) -> str:
+    if name in PEM_PRIVATE_KEY_SECRET_NAMES:
+        return _decode_pem_private_key(raw, name)
+    return _decode_secret(raw, name)
+
+
+def _decode_pem_private_key(raw: bytes, name: str) -> str:
+    """Apple Developer 下载的 .p8：PEM 包着的 PKCS#8。换行统一成 LF、去掉每行首尾的空白再存，
+    控制面去掉头尾两行、把中间的 Base64 解成 DER（apps/control-plane/src/apns.rs 的 pem_der）。"""
+
+    invalid = SecretStoreError(f"{name} 要是 Apple Developer 下载的 .p8（PEM 格式的 PRIVATE KEY）。")
+    if not raw or len(raw) > MAX_SECRET_BYTES or b"\0" in raw:
+        raise SecretStoreError(f"Secret 文件无效：{name}。")
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError as error:
+        raise invalid from error
+    lines = [line.strip() for line in text.strip().splitlines()]
+    if len(lines) < 3 or lines[0] != PEM_PRIVATE_KEY_BEGIN or lines[-1] != PEM_PRIVATE_KEY_END:
+        raise invalid
+    body = lines[1:-1]
+    try:
+        der = base64.b64decode("".join(body), validate=True)
+    except ValueError as error:
+        raise invalid from error
+    # DER 的 SEQUENCE 以 0x30 开头；PKCS#8 再短也有几十个字节。
+    if len(der) < 32 or der[0] != 0x30:
+        raise invalid
+    value = "\n".join([PEM_PRIVATE_KEY_BEGIN, *body, PEM_PRIVATE_KEY_END])
+    if len(value.encode("ascii")) > MAX_PEM_PRIVATE_KEY_BYTES:
+        raise invalid
+    return value
 
 
 def _decode_secret(raw: bytes, name: str) -> str:

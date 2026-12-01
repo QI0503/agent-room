@@ -57,6 +57,13 @@ VERIFY_EMAIL_LINK_ATTRIBUTE: Final = "actionTokenGeneratedByUserLifespan.verify-
 # 控制面所有副本加起来用的数据库连接。Synapse 20 个、Keycloak 20 个、控制面 20 个，再加迁移、备份和
 # 指标采集几个，PostgreSQL 默认的 100 个够用（specs/launch-capacity/design.md 第 5 步）。
 CONTROL_PLANE_DATABASE_CONNECTIONS: Final = 20
+# iOS 推送（specs/ios-app/push.md“部署”）：Synapse 只经内部网络 push 把通知交给控制面的推送网关。
+# 网段写在 compose.yaml 的 networks.push 里，控制面固定在下面这个地址（测试对着查两边一样）。
+PUSH_NETWORK_SUBNET: Final = "10.231.218.0/29"
+PUSH_GATEWAY_ADDRESS: Final = "10.231.218.2"
+PUSH_GATEWAY_PATH: Final = "/_matrix/push/v1/notify"
+PUSH_GATEWAY_URL: Final = f"http://{PUSH_GATEWAY_ADDRESS}:8090{PUSH_GATEWAY_PATH}"
+PUSH_APNS_KEY_SECRET: Final = "push_apns_key"
 OIDC_MAPPING_SOURCE: Final = (
     Path(__file__).resolve().parents[2] / "infra" / "synapse" / "agent_room_oidc_mapping.py"
 )
@@ -199,7 +206,7 @@ def render_deployment(
         OIDC_MAPPING_SOURCE.read_text(encoding="utf-8"),
         PUBLIC_FILE_MODE,
     )
-    _render_workers(config, paths)
+    _render_compose_override(config, paths)
     _write_text(
         paths.generated / "caddy" / "Caddyfile",
         _caddyfile(config),
@@ -271,6 +278,7 @@ def _compose_environment(
         "AGENT_ROOM_NETWORK_AGENT_SHARED_SOURCES": _shared_sources_value(
             config.network_agents.shared_sources
         ),
+        **_push_environment(config),
         "AGENT_ROOM_CONTROL_PLANE_DB_MAX_CONNECTIONS": str(
             control_plane_database_connections(config.capacity.control_plane_replicas)
         ),
@@ -320,6 +328,30 @@ def _compose_environment(
             }
         )
     return "".join(f"{name}={_dotenv_value(value)}\n" for name, value in values.items())
+
+
+def _push_environment(config: DeploymentConfig) -> dict[str, str]:
+    """控制面的推送变量（apps/control-plane/src/config.rs 的 read_push_config）。没开时总开关是 false、
+    其余为空，控制面不读它们。钥匙只经 secret 文件给，不进 compose.env。"""
+
+    push = config.push
+    if push is None:
+        return {
+            "AGENT_ROOM_PUSH_ENABLED": "false",
+            "AGENT_ROOM_PUSH_APNS_KEY_ID": "",
+            "AGENT_ROOM_PUSH_APNS_TEAM_ID": "",
+            "AGENT_ROOM_PUSH_APNS_TOPIC": "",
+            "AGENT_ROOM_PUSH_APNS_KEY_FILE": "",
+            "AGENT_ROOM_PUSH_GATEWAY_URL": "",
+        }
+    return {
+        "AGENT_ROOM_PUSH_ENABLED": "true",
+        "AGENT_ROOM_PUSH_APNS_KEY_ID": push.apns.key_id,
+        "AGENT_ROOM_PUSH_APNS_TEAM_ID": push.apns.team_id,
+        "AGENT_ROOM_PUSH_APNS_TOPIC": push.apns.topic,
+        "AGENT_ROOM_PUSH_APNS_KEY_FILE": f"/run/secrets/{PUSH_APNS_KEY_SECRET}",
+        "AGENT_ROOM_PUSH_GATEWAY_URL": PUSH_GATEWAY_URL,
+    }
 
 
 def _keycloak_realm(config: DeploymentConfig, secrets: SecretStore) -> dict[str, object]:
@@ -484,6 +516,15 @@ instance_map:
     host: synapse
     port: 9093
 '''
+    # 只在打开推送时放开：Synapse 默认的 ip_range_blacklist 不许往私有地址发请求，pusher 也一样。
+    # 只放控制面在内部网络 push 上的那一个地址。没写 pusher_instances，推送由主进程发，Worker 读同一份
+    # homeserver.yaml，也不用接到 push 上（_push_attachments）。
+    push_lines = ""
+    if config.push is not None:
+        push_lines = f'''# iOS 推送（specs/ios-app/push.md）：pusher 把通知交给控制面的推送网关 {PUSH_GATEWAY_URL}。
+ip_range_whitelist:
+  - {_yaml(PUSH_GATEWAY_ADDRESS + "/32")}
+'''
     return f'''server_name: {_yaml(public.server_name)}
 public_baseurl: {_yaml(public.matrix_origin + "/")}
 pid_file: /data/homeserver.pid
@@ -566,7 +607,7 @@ retention:
   purge_jobs:
     - longest_max_lifetime: 3650d
       interval: 1d
-'''
+{push_lines}'''
 
 
 def _synapse_log_config() -> str:
@@ -586,7 +627,10 @@ disable_existing_loggers: false
 '''
 
 
-def _render_workers(config: DeploymentConfig, paths: DeploymentPaths) -> None:
+def _render_compose_override(config: DeploymentConfig, paths: DeploymentPaths) -> None:
+    """渲染跟着部署配置变的那部分 compose（compose.workers.json，每条 compose 命令都带着它）：
+    Synapse Worker，以及打开推送时接到内部网络 push 上的控制面和 Synapse。"""
+
     services: dict[str, object] = {}
     upstreams: list[str] = []
     for index in range(1, config.capacity.synapse_workers + 1):
@@ -643,13 +687,30 @@ worker_log_config: /config/log.config
                 "${AGENT_ROOM_STATE_DIR}/data/synapse:/data",
             ],
         }
-    override = {"services": services} if services else {"services": {}}
-    _write_json(paths.worker_override, override, PUBLIC_FILE_MODE)
+    if config.push is not None:
+        services.update(_push_attachments())
+    _write_json(paths.worker_override, {"services": services}, PUBLIC_FILE_MODE)
     _write_text(
         paths.generated / "caddy" / "worker-upstreams.txt",
         " ".join(upstreams) + ("\n" if upstreams else ""),
         PUBLIC_FILE_MODE,
     )
+
+
+def _push_attachments() -> dict[str, object]:
+    """打开推送时接到内部网络 push 上的服务（网络本身和 secret 定义在 compose.yaml 里）。
+
+    控制面的固定地址不能分给几个副本，所以不写进 compose.yaml、只在打开推送时接上（打开推送时部署配置
+    只许一个副本）。钥匙也只在这时挂：没开时 secrets/push_apns_key 不存在，挂了 compose 起不来。
+    推送由 Synapse 主进程发（没写 pusher_instances），Worker 不用接。"""
+
+    return {
+        "control-plane": {
+            "networks": {"push": {"ipv4_address": PUSH_GATEWAY_ADDRESS}},
+            "secrets": [PUSH_APNS_KEY_SECRET],
+        },
+        "synapse": {"networks": ["push"]},
+    }
 
 
 def _server_name_block(config: DeploymentConfig) -> str:
@@ -786,6 +847,11 @@ def _caddyfile(config: DeploymentConfig) -> str:
 \t\trewrite * /auth/oidc/callback
 \t\treverse_proxy control-plane:8090
 \t}}
+\t# Synapse 的推送网关接口不要登录，只在内部网络 push 上给 Synapse 用（specs/ios-app/push.md）。
+\t# 下面去掉前缀再转给控制面，这里先挡住，不然 {BROWSER_CONTROL_PLANE_PATH_PREFIX}{PUSH_GATEWAY_PATH} 就到了它。
+\thandle {BROWSER_CONTROL_PLANE_PATH_PREFIX}/_matrix/push/* {{
+\t\trespond 404
+\t}}
 \thandle_path {BROWSER_CONTROL_PLANE_PATH_PREFIX}/* {{
 \t\trequest_body {{
 \t\t\tmax_size 32MB
@@ -829,6 +895,8 @@ def _caddyfile(config: DeploymentConfig) -> str:
 \trequest_body {{
 \t\tmax_size 32MB
 \t}}
+\t# Synapse 的推送网关接口只在内部网络 push 上（specs/ios-app/push.md）。
+\trespond /_matrix/push/* 404
 \treverse_proxy control-plane:8090
 }}
 

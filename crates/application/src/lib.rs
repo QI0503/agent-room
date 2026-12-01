@@ -26,6 +26,7 @@ pub mod project_rooms;
 pub mod public_lobby_entry;
 pub mod public_room_activity;
 pub mod public_room_directory;
+pub mod push;
 pub mod reception;
 pub mod room_excerpts;
 pub mod room_live;

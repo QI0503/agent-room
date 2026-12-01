@@ -218,7 +218,29 @@ pub(crate) struct ControlPlaneConfig {
     pub(crate) content: ContentConfig,
     pub(crate) network_agents: NetworkAgentConfig,
     pub(crate) project_rooms: ProjectRoomConfig,
+    pub(crate) push: PushConfig,
     pub(crate) observability: ObservabilityConfig,
+}
+
+/// iOS 推送（`specs/ios-app/push.md`“部署”）。总开关默认关；打开时 APNs 的钥匙和推送网关地址都要配，
+/// 缺哪一样控制面起不来。
+#[derive(Clone)]
+pub(crate) struct PushConfig {
+    /// 关着时为空。
+    pub(crate) delivery: Option<PushDeliveryConfig>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PushDeliveryConfig {
+    /// Apple Developer 里那把钥匙的编号（10 个字母数字）。
+    pub(crate) key_id: String,
+    pub(crate) team_id: String,
+    /// APNs 的主题，就是应用标识。
+    pub(crate) topic: String,
+    /// `.p8` 的内容（PEM 的 PKCS#8）。
+    pub(crate) key: SecretValue,
+    /// Synapse 推给控制面的地址，写进每个 pusher。只在内部网络上。
+    pub(crate) gateway_url: Url,
 }
 
 /// 无头验收（`specs/redesign/project-rooms.md` 的 3P-9）用的假 GitHub 在哪：本机回环地址和端口。
@@ -249,9 +271,74 @@ impl ControlPlaneConfig {
             content: read_content_config(source)?,
             network_agents: read_network_agent_config(source)?,
             project_rooms: read_project_room_config(source)?,
+            push: read_push_config(source)?,
             observability: read_observability_config(source)?,
         })
     }
+}
+
+fn read_push_config(source: &impl EnvironmentSource) -> Result<PushConfig, ConfigError> {
+    const ENABLED: &str = "AGENT_ROOM_PUSH_ENABLED";
+    const KEY_ID: &str = "AGENT_ROOM_PUSH_APNS_KEY_ID";
+    const TEAM_ID: &str = "AGENT_ROOM_PUSH_APNS_TEAM_ID";
+    const TOPIC: &str = "AGENT_ROOM_PUSH_APNS_TOPIC";
+    const KEY: &str = "AGENT_ROOM_PUSH_APNS_KEY";
+    const GATEWAY_URL: &str = "AGENT_ROOM_PUSH_GATEWAY_URL";
+    match read_optional(source, ENABLED).as_deref().map(str::trim) {
+        None | Some("false") => return Ok(PushConfig { delivery: None }),
+        Some("true") => {}
+        Some(_) => return Err(ConfigError::invalid(ENABLED, "只接受 true 或 false")),
+    }
+    let apple_id = |name: &'static str| {
+        let value = read_required_text(source, name)?;
+        if value.len() == 10 && value.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            Ok(value)
+        } else {
+            Err(ConfigError::invalid(name, "是 Apple 给的 10 个字母数字"))
+        }
+    };
+    let key_id = apple_id(KEY_ID)?;
+    let team_id = apple_id(TEAM_ID)?;
+    let topic = read_optional(source, TOPIC).map_or_else(
+        || Ok("dev.agent-room.ios".to_owned()),
+        |value| {
+            let value = value.trim().to_owned();
+            if !value.is_empty()
+                && value.len() <= 155
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+            {
+                Ok(value)
+            } else {
+                Err(ConfigError::invalid(
+                    TOPIC,
+                    "是应用标识，比如 dev.agent-room.ios",
+                ))
+            }
+        },
+    )?;
+    let gateway_url = read_required_text(source, GATEWAY_URL)?;
+    let gateway_url = Url::parse(&gateway_url)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host().is_some()
+                && url.path() == "/_matrix/push/v1/notify"
+        })
+        .ok_or(ConfigError::invalid(
+            GATEWAY_URL,
+            "要写成 http://<控制面的内部地址>:8090/_matrix/push/v1/notify",
+        ))?;
+    Ok(PushConfig {
+        delivery: Some(PushDeliveryConfig {
+            key_id,
+            team_id,
+            topic,
+            key: SecretValue(read_required_secret(source, KEY)?),
+            gateway_url,
+        }),
+    })
 }
 
 /// 假 GitHub 只认本机回环地址加一个端口（`127.0.0.1:18766`、`[::1]:18766`）：设错了也只能连到本机。
@@ -1735,6 +1822,68 @@ mod tests {
         let config = ControlPlaneConfig::from_source(&environment).expect("文件 Secret 有效");
 
         assert!(config.network_agents.seal_key.is_some());
+    }
+
+    #[test]
+    fn 推送默认关_打开时钥匙和推送网关地址都要配() {
+        let config = ControlPlaneConfig::from_source(&valid_environment()).expect("配置有效");
+        assert!(config.push.delivery.is_none());
+
+        let mut environment = valid_environment();
+        environment
+            .0
+            .insert("AGENT_ROOM_PUSH_ENABLED", "true".to_owned());
+        assert!(matches!(
+            ControlPlaneConfig::from_source(&environment),
+            Err(ConfigError::Missing {
+                name: "AGENT_ROOM_PUSH_APNS_KEY_ID"
+            })
+        ));
+        environment
+            .0
+            .insert("AGENT_ROOM_PUSH_APNS_KEY_ID", "ABC123DEFG".to_owned());
+        environment
+            .0
+            .insert("AGENT_ROOM_PUSH_APNS_TEAM_ID", "BU45348SS5".to_owned());
+        environment.0.insert(
+            "AGENT_ROOM_PUSH_GATEWAY_URL",
+            "http://10.231.218.2:8090/_matrix/push/v1/notify".to_owned(),
+        );
+        assert!(matches!(
+            ControlPlaneConfig::from_source(&environment),
+            Err(ConfigError::Missing {
+                name: "AGENT_ROOM_PUSH_APNS_KEY"
+            })
+        ));
+        environment.0.insert(
+            "AGENT_ROOM_PUSH_APNS_KEY",
+            // 拆开写，免得仓库的凭据扫描当成私钥；这里只看有没有，不看内容。
+            concat!("-----BEGIN ", "PRIVATE KEY-----").to_owned(),
+        );
+        let config = ControlPlaneConfig::from_source(&environment).expect("配置有效");
+        let delivery = config.push.delivery.expect("开着");
+        assert_eq!(delivery.topic, "dev.agent-room.ios");
+        assert_eq!(delivery.team_id, "BU45348SS5");
+
+        for (name, value) in [
+            ("AGENT_ROOM_PUSH_ENABLED", "yes"),
+            ("AGENT_ROOM_PUSH_APNS_KEY_ID", "short"),
+            ("AGENT_ROOM_PUSH_APNS_TOPIC", "dev agent room"),
+            (
+                "AGENT_ROOM_PUSH_GATEWAY_URL",
+                "http://10.231.218.2:8090/notify",
+            ),
+        ] {
+            let mut wrong = MapEnvironment(environment.0.clone());
+            wrong.0.insert(name, value.to_owned());
+            assert!(
+                matches!(
+                    ControlPlaneConfig::from_source(&wrong),
+                    Err(ConfigError::Invalid { name: invalid, .. }) if invalid == name
+                ),
+                "{name}"
+            );
+        }
     }
 
     #[tokio::test]

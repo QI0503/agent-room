@@ -14,10 +14,11 @@ use agent_room_application::{
         AgentRetirementTransaction, ClaimTargetedHandoff, DeviceRevocationOutcome,
         DeviceRevocationTransaction, HandoffAccessRepository, MatrixUserId,
         PendingAgentMatrixDeviceStore, PrincipalRegistration, PrincipalRepository,
-        PrivateRoomSnapshot, PrivateRoomStore, QueueTargetedHandoff, QueueTargetedHandoffOutcome,
-        RecordTargetedHandoffReceipt, SealedSecret, SecretDigest, SignInAccount,
-        StoredAgentInstanceRegistration, StoredEncryptionKey, TargetedHandoffReceiptOutcome,
-        TargetedHandoffRepository, TargetedHandoffRequestFingerprint,
+        PrivateRoomSnapshot, PrivateRoomStore, PushDeviceRegistration, PushDeviceStore,
+        QueueTargetedHandoff, QueueTargetedHandoffOutcome, RecordTargetedHandoffReceipt,
+        SealedSecret, SecretDigest, SignInAccount, StoredAgentInstanceRegistration,
+        StoredEncryptionKey, TargetedHandoffReceiptOutcome, TargetedHandoffRepository,
+        TargetedHandoffRequestFingerprint,
     },
 };
 use agent_room_domain::{
@@ -41,9 +42,11 @@ use agent_room_domain::{
     ids::{
         AccountDeletionJobId, AdapterBindingId, AgentCardSnapshotId, AgentCreationRequestId,
         AgentId, AgentInstanceId, AgentInstanceRegistrationRequestId, ContentId, DeviceId,
-        HandoffId, MessageId, PrincipalId, RoomCatalogId, RoomInstanceId,
+        HandoffId, MessageId, PrincipalId, PushDeviceId, PushInstallationId, RoomCatalogId,
+        RoomInstanceId,
     },
     private_rooms::PrivateRoom,
+    push::{ApnsEnvironment, ApnsToken, PushDeviceName, PushLocale, PushPreviewKey},
     rooms::{
         MatrixRoomReference, RoomCapacity, RoomCatalog, RoomCatalogFields, RoomCatalogKind,
         RoomCatalogStatus, RoomCatalogVisibility, RoomInstance, RoomInstanceFields,
@@ -55,7 +58,7 @@ use agent_room_postgres_adapter::{PostgresRepositories, run_migrations};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 
-const EXPECTED_TABLES: [&str; 77] = [
+const EXPECTED_TABLES: [&str; 78] = [
     "account_deletion_job",
     "adapter_binding",
     "agent",
@@ -121,6 +124,7 @@ const EXPECTED_TABLES: [&str; 77] = [
     "private_room_sub_room_policy",
     "private_room_sub_room_sync",
     "public_room_platform_hold",
+    "push_device",
     "reception_execution",
     "repository_claim",
     "revoked_agent_departure",
@@ -291,6 +295,63 @@ async fn assert_fresh_export(repositories: &PostgresRepositories, principal_id: 
     assert_eq!(exported.data["repositoryBindings"], serde_json::json!([]));
     assert_eq!(exported.data["liveViews"], serde_json::json!([]));
     assert_eq!(exported.data["roomExcerpts"], serde_json::json!([]));
+    assert_eq!(exported.data["pushDevices"], serde_json::json!([]));
+}
+
+/// 登记一台推送设备（`specs/ios-app/push.md`）：导出里有它，不带 APNs 令牌、预览公钥和 pushkey。
+async fn assert_push_device_exported(
+    repositories: &PostgresRepositories,
+    principal_id: PrincipalId,
+) {
+    let installation = Uuid::now_v7();
+    let mut preview_key = [7_u8; 65];
+    preview_key[0] = 4;
+    PushDeviceStore::save_push_device(
+        repositories,
+        PushDeviceRegistration {
+            id: PushDeviceId::from_uuid(Uuid::now_v7()),
+            principal_id,
+            installation_id: PushInstallationId::from_uuid(installation),
+            app_id: "dev.agent-room.ios".to_owned(),
+            environment: ApnsEnvironment::Production,
+            token: ApnsToken::parse(&format!("{0}{0}", installation.simple())).expect("令牌有效"),
+            preview_key: PushPreviewKey::from_bytes(&preview_key).expect("预览公钥有效"),
+            pushkey: format!("export-{}", installation.simple()),
+            locale: PushLocale::parse("zh-CN").expect("语言有效"),
+            device_name: Some(PushDeviceName::parse("iPhone").expect("设备名有效")),
+            now: test_time(),
+        },
+    )
+    .await
+    .expect("推送设备登记应成功");
+    let exported = AccountDeletionRepository::export(repositories, principal_id, test_time())
+        .await
+        .expect("账户导出应成功")
+        .expect("活动账户必须存在");
+    let devices = exported.data["pushDevices"]
+        .as_array()
+        .expect("推送设备是数组");
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0]["installationId"], installation.to_string());
+    assert_eq!(devices[0]["platform"], "ios");
+    assert_eq!(devices[0]["appId"], "dev.agent-room.ios");
+    assert_eq!(devices[0]["apnsEnvironment"], "production");
+    assert_eq!(devices[0]["locale"], "zh-CN");
+    assert_eq!(devices[0]["deviceName"], "iPhone");
+    for secret in ["apnsToken", "previewKey", "pushkey", "id"] {
+        assert!(devices[0].get(secret).is_none(), "{secret} 不进导出");
+    }
+}
+
+/// 删账户时推送设备跟着删：账户只匿名化，外键的级联用不上。
+async fn assert_push_devices_erased(pool: &PgPool, principal_id: PrincipalId) {
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM agent_room.push_device WHERE principal_id = $1")
+            .bind(principal_id.as_uuid())
+            .fetch_one(pool)
+            .await
+            .expect("可数");
+    assert_eq!(remaining, 0, "删账户时推送设备一起删");
 }
 
 #[tokio::test]
@@ -304,6 +365,7 @@ async fn 账户导出与删除状态机在真实事务中完成() {
         .await
         .expect("主体创建应成功");
     assert_fresh_export(&repositories, principal_id).await;
+    assert_push_device_exported(&repositories, principal_id).await;
 
     store_encryption_key_twice(&repositories, principal_id).await;
     let project_room = seed_project_room(&repositories, &database.runtime, principal_id).await;
@@ -366,6 +428,7 @@ async fn 账户导出与删除状态机在真实事务中完成() {
             .expect("本地匿名化应完成");
     assert_eq!(completed.stage, AccountDeletionStage::Completed);
     assert_project_room_released(&database.runtime, principal_id, project_room).await;
+    assert_push_devices_erased(&database.runtime, principal_id).await;
     assert_eq!(
         AccountDeletionRepository::find_by_receipt(&repositories, &receipt_digest)
             .await

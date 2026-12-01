@@ -386,6 +386,22 @@ async fn export_account(
                 FROM agent_room.room_excerpt AS excerpt
                 WHERE excerpt.shared_by = principal.id
             ), '[]'::jsonb),
+            -- 登记了推送的手机（specs/ios-app/push.md）：哪次安装、什么应用和环境、语言、设备名、时间。
+            -- APNs 令牌、预览公钥和 pushkey 不给：只对推送服务有用，带出去反倒多一份能推到这台手机的东西。
+            'pushDevices', COALESCE((
+                SELECT jsonb_agg(jsonb_build_object(
+                    'installationId', push_device.installation_id,
+                    'platform', push_device.platform,
+                    'appId', push_device.app_id,
+                    'apnsEnvironment', push_device.apns_environment,
+                    'locale', push_device.locale,
+                    'deviceName', push_device.device_name,
+                    'createdAt', push_device.created_at,
+                    'updatedAt', push_device.updated_at
+                ) ORDER BY push_device.created_at, push_device.id)
+                FROM agent_room.push_device AS push_device
+                WHERE push_device.principal_id = principal.id
+            ), '[]'::jsonb),
             'externalData', jsonb_build_object(
                 'matrixTimeline', 'export_with_matrix_client_before_deletion',
                 'federatedCopies', 'controlled_by_receiving_homeservers_and_recipients',
@@ -714,7 +730,10 @@ async fn finalize_local(
     // 写下的理由跟着授权删（`moderation_action_agent` 和 `moderation_action_agent_reversal` 的外键）。
     // 他在别人的子房间里已经记成移出，子房间管理员的记录跟着删（存房间时也是这样：管理员得是里面
     // 已加入的人）。他在等的仓库认领、他分享的一段段对话一起删（`specs/redesign/project-rooms.md`）。
+    // 登记了推送的手机也删（specs/ios-app/push.md）：账户只匿名化、不删行，外键的级联用不上；Synapse
+    // 停用聊天账户时自己删掉他的 pusher。
     for statement in [
+        r"DELETE FROM agent_room.push_device WHERE principal_id = $1",
         r"DELETE FROM agent_room.repository_claim WHERE principal_id = $1",
         r"DELETE FROM agent_room.room_excerpt WHERE shared_by = $1",
         r"DELETE FROM agent_room.private_room_join_request WHERE requester_principal_id = $1",
