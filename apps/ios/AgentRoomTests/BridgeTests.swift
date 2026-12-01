@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import Testing
 
 @testable import AgentRoom
@@ -102,5 +103,38 @@ struct FileNameTests {
         let name = FileHandoff.safeFileName(String(repeating: "a", count: 300) + ".png")
         #expect(name.count == 120)
         #expect(name.hasSuffix(".png"))
+    }
+}
+
+struct PushBridgeMessageTests {
+    @Test func readsAPushRegistration() {
+        #expect(BridgeMessage(body: ["type": "push.register"]) == .registerPush)
+        #expect(BridgeMessage(body: ["type": "push.register", "extra": 1]) == .registerPush)
+    }
+
+    @Test func refusesLookalikes() {
+        #expect(BridgeMessage(body: ["type": "push.Register"]) == nil)
+        #expect(BridgeMessage(body: ["type": "push.unregister"]) == nil)
+        #expect(BridgeMessage(body: ["kind": "push.register"]) == nil)
+    }
+}
+
+struct PageNotificationPolicyTests {
+    @Test func staysQuietInTheBackgroundOncePushIsReady() {
+        #expect(!NotificationBridge.showsPageNotification(pushReady: true, appState: .background))
+    }
+
+    @Test func keepsTheForegroundBehaviourWhenPushIsReady() {
+        #expect(NotificationBridge.showsPageNotification(pushReady: true, appState: .active))
+        #expect(NotificationBridge.showsPageNotification(pushReady: true, appState: .inactive))
+    }
+
+    @Test(arguments: [UIApplication.State.background, .active, .inactive])
+    func showsPageNotificationsWhenPushWasNeverReady(appState: UIApplication.State) {
+        #expect(NotificationBridge.showsPageNotification(pushReady: false, appState: appState))
+    }
+
+    @MainActor @Test func pushIsNotReadyBeforeARegistration() {
+        #expect(!PushRegistrar(defaults: UserDefaults(suiteName: "test.\(UUID().uuidString)")!).isReady)
     }
 }

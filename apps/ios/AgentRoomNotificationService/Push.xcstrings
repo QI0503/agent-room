@@ -1,0 +1,120 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ invited you to the room" : {
+      "comment" : "Notification body when someone invites you to a room. The argument is who invited you.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ invited you to the room"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 邀请你进房间"
+          }
+        }
+      }
+    },
+    "%lld new messages" : {
+      "comment" : "Notification body for the combined new-messages notification of one room.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld new message"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld new messages"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有 %lld 条新消息"
+          }
+        }
+      }
+    },
+    "mentioned you" : {
+      "comment" : "Notification body when the message text is not available. The title says who and where.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mentioned you"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提到了你"
+          }
+        }
+      }
+    },
+    "notified everyone in the room" : {
+      "comment" : "Notification body for an @everyone message when the message text is not available.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "notified everyone in the room"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "提醒了房间里所有人"
+          }
+        }
+      }
+    },
+    "replied to you" : {
+      "comment" : "Notification body for a reply when the message text is not available.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "replied to you"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回复了你"
+          }
+        }
+      }
+    },
+    "sent you a message" : {
+      "comment" : "Notification body for a direct message when the message text is not available.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sent you a message"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "给你发了消息"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

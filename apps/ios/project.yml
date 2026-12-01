@@ -18,12 +18,29 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     LOCALIZATION_PREFERS_STRING_CATALOGS: YES
     SWIFT_EMIT_LOC_STRINGS: YES
+  configs:
+    # 推送走哪个 APNs 环境（specs/ios-app/push.md）：Xcode 直接装的调试版用沙盒，TestFlight 和 App Store 的用正式环境。
+    Debug:
+      APS_ENVIRONMENT: development
+    Release:
+      APS_ENVIRONMENT: production
 targets:
   AgentRoom:
     type: application
     platform: iOS
     sources:
       - path: AgentRoom
+      - path: Shared
+    dependencies:
+      - target: AgentRoomNotificationService
+    entitlements:
+      path: AgentRoom/AgentRoom.entitlements
+      properties:
+        aps-environment: $(APS_ENVIRONMENT)
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)dev.agent-room.ios.shared
+        com.apple.security.application-groups:
+          - group.dev.agent-room.ios
     info:
       path: AgentRoom/Info.plist
       properties:
@@ -55,6 +72,9 @@ targets:
         NSCameraUsageDescription: Take a photo to send in a room.
         NSPhotoLibraryUsageDescription: Choose photos to send in a room.
         NSPhotoLibraryAddUsageDescription: Save images from rooms to your photos.
+        # 推送用：运行时读 APNs 环境和钥匙串分组的团队前缀。
+        AgentRoomAPSEnvironment: $(APS_ENVIRONMENT)
+        AgentRoomAppIdentifierPrefix: $(AppIdentifierPrefix)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.agent-room.ios
@@ -63,11 +83,48 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_CFBundleDisplayName: Agent Room
+  # 通知服务扩展：解开推送里封存的“谁、在哪”和正文（specs/ios-app/push.md）。
+  AgentRoomNotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: AgentRoomNotificationService
+      - path: Shared
+    entitlements:
+      path: AgentRoomNotificationService/AgentRoomNotificationService.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)dev.agent-room.ios.shared
+        com.apple.security.application-groups:
+          - group.dev.agent-room.ios
+    info:
+      path: AgentRoomNotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Agent Room
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, zh-Hans]
+        AgentRoomAppIdentifierPrefix: $(AppIdentifierPrefix)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.agent-room.ios.notifications
+        PRODUCT_NAME: AgentRoomNotificationService
+        TARGETED_DEVICE_FAMILY: '1,2'
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
   AgentRoomTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - path: AgentRoomTests
+      # 推送预览封存的测试向量，和 Rust、网页用的是同一份。
+      - path: ../../packages/protocol/fixtures/push-preview-v1.json
+        buildPhase: resources
+        group: AgentRoomTests
     dependencies:
       - target: AgentRoom
     settings:

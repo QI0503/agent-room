@@ -9,7 +9,21 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // 点通知把应用拉起来时，这一下要在启动完之前接住。
         NotificationBridge.shared.install()
         FileHandoff.removeLeftovers()
+        PushRegistrar.shared.prepare()
+        #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-AgentRoomRegisterPush") {
+                Task { await PushRegistrar.shared.registerForDebugging() }
+            }
+        #endif
         return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PushRegistrar.shared.received(deviceToken: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        PushRegistrar.shared.failed(error)
     }
 
     func application(
@@ -27,7 +41,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
-        let shell = ShellViewController(store: ServerStore(), notifications: .shared)
+        let shell = ShellViewController(store: ServerStore(), notifications: .shared, push: .shared)
         let window = UIWindow(windowScene: windowScene)
         window.rootViewController = shell
         window.tintColor = UIColor(named: "AccentColor")

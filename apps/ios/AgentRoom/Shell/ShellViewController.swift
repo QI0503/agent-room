@@ -13,6 +13,7 @@ final class ShellViewController: UIViewController {
 
     private let store: ServerStore
     private let notifications: NotificationBridge
+    private let push: PushRegistrar
     private let files = FileHandoff()
     private var reading: ServerStore.Reading
     private var server: ServerConfiguration
@@ -23,6 +24,8 @@ final class ShellViewController: UIViewController {
     private var titleObservation: NSKeyValueObservation?
     private var permission = "default"
     private var loadedOnce = false
+    /// 点了推送、网页还没开始加载时，先从这一页开始。
+    private var pushedStartPage: URL?
 
     private let bottomFill = UIView()
     private var overlayHost: UIViewController?
@@ -31,9 +34,10 @@ final class ShellViewController: UIViewController {
     private var bottomColor: EdgeColor?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
-    init(store: ServerStore, notifications: NotificationBridge) {
+    init(store: ServerStore, notifications: NotificationBridge, push: PushRegistrar) {
         self.store = store
         self.notifications = notifications
+        self.push = push
         let reading = store.read()
         self.reading = reading
         if case let .valid(server) = reading {
@@ -68,6 +72,9 @@ final class ShellViewController: UIViewController {
         files.presenter = self
         bridge.delegate = self
         notifications.onClick = { [weak self] id in self?.notificationClicked(id) }
+        notifications.onOpenPage = { [weak self] path in self?.openPushedPage(path) }
+        notifications.deliverPendingPage()
+        push.onChange = { [weak self] in self?.announcePushChange() }
         show(.cover)
         Task {
             permission = await notifications.permission()
@@ -84,7 +91,9 @@ final class ShellViewController: UIViewController {
         }
         let webView = makeWebView()
         self.webView = webView
-        webView.load(URLRequest(url: store.startPage(for: server)))
+        let first = pushedStartPage ?? store.startPage(for: server)
+        pushedStartPage = nil
+        webView.load(URLRequest(url: first))
     }
 
     private func makeWebView() -> WKWebView {
@@ -251,6 +260,7 @@ final class ShellViewController: UIViewController {
 
     func sceneBecameActive() {
         notifications.clearDelivered()
+        notifications.resetBadge(title: webView?.title)
         Task {
             let latest = await notifications.permission()
             updatePermission(latest)
@@ -292,6 +302,28 @@ final class ShellViewController: UIViewController {
         if let controller = webView?.configuration.userContentController { installUserScript(on: controller) }
         webView?.evaluateJavaScript(
             "window.__agentRoomNative?.setNotificationPermission(\(Self.jsonString(value)))",
+            in: nil,
+            in: .page
+        )
+    }
+
+    /// 点了推送：在网页里打开那一页（只认这台服务器网页端的页面）。
+    private func openPushedPage(_ path: String) {
+        guard case .valid = reading, let url = PushedPage.url(forPath: path, on: server) else { return }
+        guard let webView else {
+            pushedStartPage = url
+            return
+        }
+        // 打不开的那一页还挡着时换回封面，加载好了封面自己撤掉。
+        if overlayHost != nil, !coverShowing { show(.cover) }
+        webView.load(URLRequest(url: url))
+    }
+
+    /// APNs 令牌变了：页面上发 `agentroom:push-changed`，网页重新登记。页面还没加载好就等它加载好。
+    private func announcePushChange() {
+        guard loadedOnce, let webView, push.takeChange() else { return }
+        webView.evaluateJavaScript(
+            "window.dispatchEvent(new Event('agentroom:push-changed'))",
             in: nil,
             in: .page
         )
@@ -422,6 +454,7 @@ extension ShellViewController: WKNavigationDelegate {
         loadedOnce = true
         if coverShowing { show(nil) }
         notifications.deliverPendingClick()
+        announcePushChange()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
@@ -524,6 +557,13 @@ extension ShellViewController: ScriptBridgeDelegate {
 
     func bridgeShares(_ payload: SharePayload) async -> String {
         await files.share(payload)
+    }
+
+    func bridgeRegistersPush() async -> PushRegistration {
+        let registration = await push.register()
+        // 第一次登记会弹系统的“允许通知”，网页里 `Notification.permission` 跟着换。
+        updatePermission(await notifications.permission())
+        return registration
     }
 
     func bridgeReports(top: EdgeColor?, bottom: EdgeColor?) {

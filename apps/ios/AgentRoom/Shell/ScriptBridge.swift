@@ -10,6 +10,8 @@ enum BridgeMessage: Equatable {
     case share(SharePayload)
     case edges(top: EdgeColor?, bottom: EdgeColor?)
     case log(level: String, message: String)
+    /// 网页要登记推送设备（specs/ios-app/push.md 的“接口”）。
+    case registerPush
 
     init?(body: Any) {
         guard let body = body as? [String: Any], let type = body["type"] as? String else { return nil }
@@ -40,6 +42,8 @@ enum BridgeMessage: Equatable {
                 let message = Self.text(body["message"], limit: 2_000)
             else { return nil }
             self = .log(level: level, message: message)
+        case "push.register":
+            self = .registerPush
         default:
             return nil
         }
@@ -115,6 +119,7 @@ protocol ScriptBridgeDelegate: AnyObject {
     func bridgeCloses(notificationID: String, tag: String)
     func bridgeShares(_ payload: SharePayload) async -> String
     func bridgeReports(top: EdgeColor?, bottom: EdgeColor?)
+    func bridgeRegistersPush() async -> PushRegistration
 }
 
 /// `window.webkit.messageHandlers.agentRoom` 的另一头。只认这台服务器的 https 主框架页面发来的。
@@ -161,6 +166,10 @@ final class ScriptBridge: NSObject, WKScriptMessageHandlerWithReply {
         case let .edges(top, bottom):
             delegate.bridgeReports(top: top, bottom: bottom)
             replyHandler(nil, nil)
+        case .registerPush:
+            Task { @MainActor in
+                replyHandler(await delegate.bridgeRegistersPush().reply, nil)
+            }
         case let .log(level, text):
             if level == "error" {
                 Self.log.error("\(text, privacy: .public)")

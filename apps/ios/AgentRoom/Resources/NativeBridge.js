@@ -234,9 +234,12 @@
   }
 
   // ---- 原生调回来的入口。 ----
+  // `capabilities` 里有 `push` 时网页经 `postMessage({ type: 'push.register' })` 登记推送设备
+  // （specs/ios-app/push.md 的“接口”），令牌变了外壳在页面上发 `agentroom:push-changed`。
   const native = Object.freeze({
     platform: 'ios',
     version: VERSION,
+    capabilities: Object.freeze(['notifications', 'share', 'push']),
     notificationClicked(id) {
       const notification = shown.get(String(id));
       if (notification === undefined) return false;
