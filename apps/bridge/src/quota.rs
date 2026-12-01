@@ -151,7 +151,8 @@ fn resolve_provider(
     if let Some(mapped) = config
         .agent_ids
         .get(agent_id)
-        .and_then(|value| QuotaProvider::parse(value))
+        .map(String::as_str)
+        .and_then(QuotaProvider::parse)
     {
         return Some(mapped);
     }

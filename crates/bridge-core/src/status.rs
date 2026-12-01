@@ -440,7 +440,7 @@ impl AgentStatusPublicationService {
         )
         .map_err(|_| StatusPublicationFailure::new(StatusPublicationFailureKind::InvalidIntent))?;
         let mut content = self.unsigned_content(&lease, |unsigned| {
-            unsigned.quota = quota;
+            unsigned.quota = quota.cloned();
             Ok(())
         })?;
         let Some(object) = content.as_object_mut() else {
@@ -518,7 +518,7 @@ impl AgentStatusPublicationService {
                 unsigned.listening_until = Some(rfc3339(window.listening_until)?);
                 unsigned.waiting_until = Some(rfc3339(window.waiting_until)?);
             }
-            unsigned.quota = quota;
+            unsigned.quota = quota.cloned();
             Ok(())
         })?;
         self.signed_state_event(content)
@@ -619,7 +619,7 @@ struct UnsignedStatusEvent<'a> {
     progress: Option<f64>,
     lease_expires_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    quota: Option<&'a AgentQuotaSummary>,
+    quota: Option<AgentQuotaSummary>,
 }
 
 impl<'a> UnsignedStatusEvent<'a> {
