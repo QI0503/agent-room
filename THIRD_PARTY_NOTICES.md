@@ -10,7 +10,7 @@ Agent Room source code is licensed under the MIT License. The dependencies below
 - npm packages: 713
 - Total locked package versions: 1629
 - `Cargo.lock` SHA-256: `b7f83df5d4b825df8dd553a89cd52cb0fbcb51acafbbdece2d27ebe5eea41cbf`
-- `pnpm-lock.yaml` SHA-256: `f113a1cc754ea537fbb17fdc22f9bdd8915e5aecebcd8dfe991652c2663e0a27`
+- `pnpm-lock.yaml` SHA-256: `1150bca3a46d93ff91ae55e3298ee0261a4f6a498df238fee4c3a791652ae551`
 
 ## License expressions
 
@@ -1361,7 +1361,7 @@ Agent Room source code is licensed under the MIT License. The dependencies below
 | npm | [get-proto](https://www.npmjs.com/package/get-proto/v/1.0.1) | 1.0.1 | `MIT` |
 | npm | [get-symbol-description](https://www.npmjs.com/package/get-symbol-description/v/1.1.0) | 1.1.0 | `MIT` |
 | npm | [gifuct-js](https://www.npmjs.com/package/gifuct-js/v/2.1.2) | 2.1.2 | `MIT` |
-| npm | [glob](https://www.npmjs.com/package/glob/v/14.0.4) | 14.0.4 | `BlueOak-1.0.0` |
+| npm | [glob](https://www.npmjs.com/package/glob/v/14.0.6) | 14.0.6 | `BlueOak-1.0.0` |
 | npm | [glob-parent](https://www.npmjs.com/package/glob-parent/v/6.0.2) | 6.0.2 | `ISC` |
 | npm | [globalthis](https://www.npmjs.com/package/globalthis/v/1.0.4) | 1.0.4 | `MIT` |
 | npm | [gopd](https://www.npmjs.com/package/gopd/v/1.2.0) | 1.2.0 | `MIT` |

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "inputs": {
     "Cargo.lock": "b7f83df5d4b825df8dd553a89cd52cb0fbcb51acafbbdece2d27ebe5eea41cbf",
-    "pnpm-lock.yaml": "f113a1cc754ea537fbb17fdc22f9bdd8915e5aecebcd8dfe991652c2663e0a27"
+    "pnpm-lock.yaml": "1150bca3a46d93ff91ae55e3298ee0261a4f6a498df238fee4c3a791652ae551"
   },
   "dependencies": [
     {
@@ -9017,9 +9017,9 @@
     {
       "ecosystem": "npm",
       "name": "glob",
-      "version": "14.0.4",
+      "version": "14.0.6",
       "license": "BlueOak-1.0.0",
-      "source": "https://www.npmjs.com/package/glob/v/14.0.4"
+      "source": "https://www.npmjs.com/package/glob/v/14.0.6"
     },
     {
       "ecosystem": "npm",
