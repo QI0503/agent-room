@@ -9,6 +9,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { RoomMessageSignal } from '@/features/messages/domain/message';
 import type { AgentDelivery } from '@/features/conversation/domain/message-delivery';
 import { ConversationMessage } from '@/features/conversation/ui/conversation-message';
+import { AgentQuotasProvider } from '@/features/lobby/ui/agent-quota-badge';
+import type { LobbyAgent } from '@/features/lobby/domain/lobby';
 import {
   ExcerptSelectionContext,
   type ExcerptSelectionActions,
@@ -353,5 +355,62 @@ describe('房间放着实况时，一句话上的“分享这一段”', () => {
     expect(screen.queryByRole('button')).toBeNull();
     fireEvent.click(screen.getByText('Please review the release notes.'));
     expect(pick).not.toHaveBeenCalled();
+  });
+
+  it('在 Agent 消息发送者名字旁显示剩余额度胶囊', () => {
+    const agentId = '01990d9e-8400-7000-8000-000000000099';
+    const agentMessage: RoomMessageSignal = {
+      ...message,
+      actor: {
+        agentId,
+        displayName: 'Agent · antigravity #9843',
+        instanceId: '01990d9e-8400-7000-8000-000000000097',
+        kind: 'agent',
+        matrixUserId: '@agent:agent-room.test',
+        provenance: 'human_confirmed_agent',
+      },
+      matrixEventId: '$agent-msg',
+      messageId: '01990d9e-8400-7000-8000-000000000098',
+    };
+    const agents: readonly LobbyAgent[] = [
+      {
+        agentId,
+        displayName: 'Agent · antigravity #9843',
+        instanceIds: ['inst-1'],
+        matrixUserId: '@agent:agent-room.test',
+        quota: {
+          label: '5h 71% · 周 67%',
+          remainingPct: 67,
+          source: 'agy-cli',
+          status: 'ok',
+          summary: 'Antigravity · Gemini 5h剩71% · 周剩67%',
+        },
+        status: 'idle',
+        statusExpiresAtUnixMs: 60_000,
+        trust: 'unknown',
+        visibility: 'coarse',
+      },
+    ];
+    render(
+      <I18nextProvider i18n={i18n}>
+        <AgentQuotasProvider agents={agents}>
+          <ConversationMessage
+            message={agentMessage}
+            parent={undefined}
+            names={new Map()}
+            editable={false}
+            own={false}
+            onReply={vi.fn()}
+            time={new Intl.DateTimeFormat('en')}
+          />
+        </AgentQuotasProvider>
+      </I18nextProvider>,
+    );
+    const badge = screen.getByText('5h 71% · 周 67%');
+    expect(badge).toBeVisible();
+    expect(badge).toHaveAttribute(
+      'title',
+      'Remaining quota: Antigravity · Gemini 5h剩71% · 周剩67%',
+    );
   });
 });

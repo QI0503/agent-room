@@ -757,12 +757,12 @@ fn parse_agy_usage_json(stdout: &[u8], now_ms: i64) -> Option<AgentQuotaSummary>
     }
 
     let remaining_pct = min_pct?;
-    let gemini_pct = gemini_5h.or(gemini_weekly);
-    let tp_pct = third_party_5h.or(third_party_weekly);
-    let label = match (gemini_pct, tp_pct) {
-        (Some(g), Some(tp)) => format!("G {g}% · 3P {tp}%"),
-        (Some(g), None) => format!("G {g}%"),
-        (None, Some(tp)) => format!("3P {tp}%"),
+    let gemini_label = format_agy_group_label(gemini_5h, gemini_weekly);
+    let tp_label = format_agy_group_label(third_party_5h, third_party_weekly);
+    let label = match (gemini_label, tp_label) {
+        (Some(g), Some(tp)) => format!("G {g} · 3P {tp}"),
+        (Some(g), None) => g,
+        (None, Some(tp)) => format!("3P {tp}"),
         (None, None) => format!("剩{remaining_pct}%"),
     };
     let mut parts = Vec::new();
@@ -792,6 +792,15 @@ fn parse_agy_usage_json(stdout: &[u8], now_ms: i64) -> Option<AgentQuotaSummary>
         status: "ok".to_owned(),
         source: Some("agy-cli".to_owned()),
     })
+}
+
+fn format_agy_group_label(h5: Option<u8>, weekly: Option<u8>) -> Option<String> {
+    match (h5, weekly) {
+        (Some(f), Some(w)) => Some(format!("5h {f}% · 周 {w}%")),
+        (Some(f), None) => Some(format!("5h {f}%")),
+        (None, Some(w)) => Some(format!("周 {w}%")),
+        (None, None) => None,
+    }
 }
 
 fn unknown_quota(label: &str, summary: &str, now_ms: i64, source: &str) -> AgentQuotaSummary {
@@ -976,8 +985,35 @@ mod tests {
         });
         let agy = serde_json::to_vec(&agy_doc).expect("valid json");
         let parsed_agy = parse_agy_usage_json(&agy, 1_796_110_000_000).expect("Agy valid");
-        assert_eq!(parsed_agy.label, "G 75% · 3P 40%");
+        assert_eq!(parsed_agy.label, "G 5h 75% · 3P 5h 40%");
         assert_eq!(parsed_agy.remaining_pct, Some(40));
+
+        let agy_gemini_doc = json!({
+            "status": "SUCCESS",
+            "command": {
+                "data": {
+                    "groups": [{
+                        "buckets": [
+                            {
+                                "id": "gemini-weekly",
+                                "remaining_fraction": 0.679,
+                                "reset_time": "2026-12-08T06:25:26Z"
+                            },
+                            {
+                                "id": "gemini-5h",
+                                "remaining_fraction": 0.718,
+                                "reset_time": "2026-12-01T16:25:26Z"
+                            }
+                        ]
+                    }]
+                }
+            }
+        });
+        let agy_gemini = serde_json::to_vec(&agy_gemini_doc).expect("valid json");
+        let parsed_gemini =
+            parse_agy_usage_json(&agy_gemini, 1_796_110_000_000).expect("Agy gemini valid");
+        assert_eq!(parsed_gemini.label, "5h 72% · 周 68%");
+        assert_eq!(parsed_gemini.remaining_pct, Some(68));
     }
 
     #[test]

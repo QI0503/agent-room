@@ -52,7 +52,7 @@ jobs:
           corepack pnpm@10.28.0 format:check
           corepack pnpm@10.28.0 lint
           corepack pnpm@10.28.0 typecheck
-          corepack pnpm@10.28.0 --filter @agent-room/web exec vitest run src/features/lobby
+          corepack pnpm@10.28.0 --filter @agent-room/web exec vitest run src/features/lobby src/features/conversation
           corepack pnpm@10.28.0 protocol:check
           corepack pnpm@10.28.0 actions:check
           corepack pnpm@10.28.0 secrets:check

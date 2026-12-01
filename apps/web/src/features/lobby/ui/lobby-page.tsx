@@ -71,6 +71,7 @@ import { LobbyStateBoundary } from '@/features/lobby/ui/lobby-state-boundary';
 import { PrivateRoomJoinBoundary } from '@/features/lobby/ui/private-room-join-boundary';
 import { MatrixConnectionCard } from '@/features/session/ui/matrix-connection-card';
 import { AgentOwnersScope } from '@/features/lobby/ui/agent-owners';
+import { AgentQuotasProvider } from '@/features/lobby/ui/agent-quota-badge';
 import { NetworkAgentRelayProvider } from '@/features/lobby/ui/network-agent-labels';
 import { allows, memberFor, type PrivateRoom } from '@/features/private-rooms/domain/private-room';
 import { PrivateRoomInviteDialog } from '@/features/private-rooms/ui/private-room-invite-dialog';
@@ -957,51 +958,53 @@ function ReadyLobby({
   const deskViews = conversationLayout ? { onViewChange } : {};
   // 对话版面和场景版面都放在这里面：手机上“更多”里的查找、置顶那一行点的一句都由它交给对话。
   const conversationContent = (
-    <ConversationSearchRequestContext.Provider value={searchRequests}>
-      <RoomPinsActionsContext.Provider value={pinsControl.actions}>
-        <ExcerptSelectionContext.Provider value={excerptSharing.actions}>
-          <div
-            {...(conversationLayout
-              ? { className: 'room-desk__content' }
-              : {
-                  className: 'room-panel__content',
-                  id: 'workspace-current-view',
-                  role: 'tabpanel',
-                  'aria-labelledby': `workspace-tab-${panelView}`,
-                })}
-          >
-            <div className="workspace-room-content" hidden={selectedDirectSessionId !== null}>
-              <MessageLayer
+    <AgentQuotasProvider agents={room.agents}>
+      <ConversationSearchRequestContext.Provider value={searchRequests}>
+        <RoomPinsActionsContext.Provider value={pinsControl.actions}>
+          <ExcerptSelectionContext.Provider value={excerptSharing.actions}>
+            <div
+              {...(conversationLayout
+                ? { className: 'room-desk__content' }
+                : {
+                    className: 'room-panel__content',
+                    id: 'workspace-current-view',
+                    role: 'tabpanel',
+                    'aria-labelledby': `workspace-tab-${panelView}`,
+                  })}
+            >
+              <div className="workspace-room-content" hidden={selectedDirectSessionId !== null}>
+                <MessageLayer
+                  {...deskViews}
+                  {...(conversationLayout
+                    ? { conversationUnread: activity.unread, notices: conversationNotices }
+                    : {})}
+                  active={publicConversationVisible}
+                  focusedConversationMessageId={focusedConversationMessageId}
+                  participants={room.agents}
+                  {...(room.memberNames === undefined ? {} : { memberNames: room.memberNames })}
+                  catalogId={catalogId}
+                  onSelectedMessageChange={onSelectedMessageChange}
+                  roomId={room.roomId}
+                  roomName={room.name}
+                  privateRoom={room.encrypted === true}
+                  selectedMessageId={selectedDirectSessionId === null ? selectedMessageId : null}
+                  view={panelView}
+                  writesAllowed={writesAllowed}
+                />
+              </div>
+              <DirectConversationDock
                 {...deskViews}
-                {...(conversationLayout
-                  ? { conversationUnread: activity.unread, notices: conversationNotices }
-                  : {})}
-                active={publicConversationVisible}
-                focusedConversationMessageId={focusedConversationMessageId}
-                participants={room.agents}
-                {...(room.memberNames === undefined ? {} : { memberNames: room.memberNames })}
-                catalogId={catalogId}
+                activeCatalogId={selectedDirectSessionId}
+                controller={directSessions}
                 onSelectedMessageChange={onSelectedMessageChange}
-                roomId={room.roomId}
-                roomName={room.name}
-                privateRoom={room.encrypted === true}
-                selectedMessageId={selectedDirectSessionId === null ? selectedMessageId : null}
+                selectedMessageId={selectedMessageId}
                 view={panelView}
-                writesAllowed={writesAllowed}
               />
             </div>
-            <DirectConversationDock
-              {...deskViews}
-              activeCatalogId={selectedDirectSessionId}
-              controller={directSessions}
-              onSelectedMessageChange={onSelectedMessageChange}
-              selectedMessageId={selectedMessageId}
-              view={panelView}
-            />
-          </div>
-        </ExcerptSelectionContext.Provider>
-      </RoomPinsActionsContext.Provider>
-    </ConversationSearchRequestContext.Provider>
+          </ExcerptSelectionContext.Provider>
+        </RoomPinsActionsContext.Provider>
+      </ConversationSearchRequestContext.Provider>
+    </AgentQuotasProvider>
   );
   const agentDrawer =
     drawer === null ? null : (

@@ -15,6 +15,7 @@ import { useContext, useId, useLayoutEffect, useRef, useState, type RefObject } 
 import { useTranslation } from 'react-i18next';
 import type { RoomMessageSignal } from '@/features/messages/domain/message';
 import { ActorAvatar, actorTone } from '@/features/lobby/ui/avatars';
+import { AgentQuotaBadge, useAgentQuota } from '@/features/lobby/ui/agent-quota-badge';
 import { useIsNetworkAgent, useNetworkAgentLabel } from '@/features/lobby/ui/network-agent-labels';
 import { RoomPinsActionsContext } from '@/features/room-pins/ui/room-pins-actions';
 import { ExcerptSelectionContext } from '@/features/room-excerpts/ui/excerpt-selection';
@@ -102,6 +103,7 @@ export function ConversationMessage({
   const folded = tall && !expanded && onExpandedChange !== undefined;
   const network = useIsNetworkAgent(message.actor.kind === 'agent' ? message.actor.agentId : null);
   const networkLabel = useNetworkAgentLabel();
+  const quota = useAgentQuota(message.actor.kind === 'agent' ? message.actor.agentId : null);
   return (
     <article
       className={`conversation-message${own ? ' conversation-message--own' : ''}`}
@@ -141,6 +143,7 @@ export function ConversationMessage({
               {t(message.actor.kind === 'human' ? 'conversation.human' : 'conversation.agent')}
             </span>
           )}
+          <AgentQuotaBadge quota={quota} />
           <time dateTime={new Date(message.serverTimestamp).toISOString()}>
             {time.format(message.serverTimestamp)}
           </time>

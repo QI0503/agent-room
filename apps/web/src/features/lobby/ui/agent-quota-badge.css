@@ -35,3 +35,17 @@
 .agent-inspector__quota > .agent-quota-badge {
   margin-left: 0;
 }
+
+.conversation-message header > .agent-quota-badge {
+  margin-left: 0;
+  color: var(--ar-ink-72);
+  font-size: 11px;
+}
+
+.conversation-message header > .agent-quota-badge[data-quota-tone='low'] {
+  color: color-mix(in srgb, var(--color-alert) 68%, var(--color-ink));
+}
+
+.conversation-message header > .agent-quota-badge[data-quota-tone='stale'] {
+  color: var(--ar-muted);
+}
