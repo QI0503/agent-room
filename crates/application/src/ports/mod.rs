@@ -12,6 +12,7 @@ mod matrix;
 mod moderation;
 mod network_agents;
 mod notifications;
+mod push;
 mod regions;
 mod rooms;
 mod runtime;
@@ -140,6 +141,12 @@ pub use moderation::{
     StandingModeration, StandingModerationSource,
 };
 pub use notifications::NotificationSink;
+pub use push::{
+    ApnsGateway, ApnsOutcome, ApnsRequest, ApnsUrgency, MatrixPusher, PushDeviceRecord,
+    PushDeviceRegistration, PushDeviceSaved, PushDeviceStore, PushDirectory, PushEventFacts,
+    PushMatrixGateway, PushMatrixUnavailable, PushPreviewSealer, PushRoom, PushRoomKind,
+    PushSealFailure, SEALED_PUSH_PREVIEW_MAX_CHARS, SealedPushPreview,
+};
 pub use regions::{CountryLookup, NoCountryLookup};
 pub use rooms::{
     ActiveRoomModerationGrant, AgentLobbyAccessRecord, AgentLobbyAccessRepository, AgentRoomKind,

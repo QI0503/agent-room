@@ -67,3 +67,6 @@ define_id!(AuditEventId);
 define_id!(FederationRuleId);
 define_id!(SubRoomCategoryId);
 define_id!(RepositoryClaimId);
+define_id!(PushDeviceId);
+define_id!(PushInstallationId);
+define_id!(PushHintId);

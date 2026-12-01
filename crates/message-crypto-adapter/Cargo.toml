@@ -11,11 +11,17 @@ agent-room-application.workspace = true
 agent-room-bridge-core.workspace = true
 agent-room-domain.workspace = true
 aes-gcm.workspace = true
+base64.workspace = true
 getrandom.workspace = true
+hkdf.workspace = true
 hmac.workspace = true
+p256.workspace = true
 sha2.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

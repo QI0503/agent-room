@@ -5,6 +5,7 @@
 ## 状态
 
 - 2026-11-30 维护者定了两件事（下面“维护者定的”），同一天写设计、开始做。
+- 2026-11-30 P2 封存（`message-crypto-adapter` 的 `push_preview`）：测试向量放在 `packages/protocol/fixtures/push-preview-v1.json`，网页（P5）、iOS（P7）用同一份，三边逐字节对上。
 
 ## 维护者定的（2026-11-30）
 

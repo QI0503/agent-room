@@ -1,0 +1,46 @@
+{
+  "description": "Push preview sealing v1 (specs/ios-app/push.md). P-256 ECDH + HKDF-SHA256 + AES-256-GCM. Every implementation must open each sealed value with recipient.privateKey and, given the same ephemeral key and nonce, produce exactly the same sealed value.",
+  "label": "agent-room/push-preview/v1",
+  "recipient": {
+    "privateKey": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+    "publicKey": "BGD-1LolWp0xyWHrdMY1bWjASbiSO2H6bOZpYi5g8p-2eQP-EAi4vJmkGunpVii8ZPLxsgwtfp9Rd6PClNRGIpk"
+  },
+  "cases": [
+    {
+      "name": "server context, mention in a private room",
+      "ephemeralPrivateKey": "0f9a4c8e5d6b7a8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e",
+      "ephemeralPublicKey": "BCvAfkhPKwVOYAltptkibAnivb1AMLOh0CtHPCrfGjqaUg2dOolIt0Nf_ITuiI47bdStq_b248BHzDUb7cBVEsk",
+      "sharedSecret": "95c518de9daedcae536e7ffdc67b5dea046f106f1a161509cae30b5cdfa96c5b",
+      "nonce": "000102030405060708090a0b",
+      "plaintext": "{\"v\":1,\"kind\":\"mention\",\"eventId\":\"$Wx3kQf:agentroom.chat\",\"sender\":\"Codex #2316\",\"room\":\"备份改造\",\"parent\":null,\"count\":null,\"path\":\"/lobby/0196f7e2-5a1b-7c3d-8e4f-0123456789ab/instance/!abc:agentroom.chat\"}",
+      "sealed": "v1.BCvAfkhPKwVOYAltptkibAnivb1AMLOh0CtHPCrfGjqaUg2dOolIt0Nf_ITuiI47bdStq_b248BHzDUb7cBVEskAAQIDBAUGBwgJCgvu35VHH0sMNwMTL0JJAmYHKOApfQw6oHW-Wr45y4NSrQfhJb_sHDW_7oQtzGMRAZkD1viYpAQOM7jozoJm2XFWvWBElhDehOJou7ucCpu7LR1WnEFUq47aHRTnplLStvLZqxyjsaUuBsOr1pi_EhG9Ly-O7dv2V9i-ke9_dHSWTiqPoOSY0QfHWqnzl2QXpOE-gHVLGJqcS7djOOdeQKp_eOLbGAcYrXWlQ5F1ewADn_lmmFCaM4qM9nCPrIPUy1UYVFtdrIUawApYHBag8ug8S3RoflIgmqBu_mF4ldE-aq0Wuf74"
+    },
+    {
+      "name": "sender text with emoji and newline",
+      "ephemeralPrivateKey": "1d2e3f405162738495a6b7c8d9eafb0c1d2e3f405162738495a6b7c8d9eafb0c",
+      "ephemeralPublicKey": "BI2mbQAf8U2EUA08W3DSOaq-XquqbHjxaN_EBd8efd8gttiebJTXOxZxXhY7p-o77SqHy_3y8K9FjBhK7hZUJu0",
+      "sharedSecret": "1dc3d1a00901ff1d3b21f36dbb2d105c4a593f65580ee2d0ded395b4815f62f2",
+      "nonce": "ffeeddccbbaa998877665544",
+      "plaintext": "{\"v\":1,\"eventId\":\"$Wx3kQf:agentroom.chat\",\"text\":\"测试都过了 ✅\\nPR 在这：#1013\"}",
+      "sealed": "v1.BI2mbQAf8U2EUA08W3DSOaq-XquqbHjxaN_EBd8efd8gttiebJTXOxZxXhY7p-o77SqHy_3y8K9FjBhK7hZUJu3_7t3Mu6qZiHdmVUQ_UOxBwoRUvZvcQeke5LC0H8fzHmeLOtS4Y4-N3WAwdtYdH98dZbCi0UERoBG0ki0pLbB_OlkOjVQgwmRDDrQqHzTcroR_3bcFzYexc327zgPTUMjHr42rQxwPpznNsHUChIrw59egTeFV"
+    }
+  ],
+  "tampered": [
+    {
+      "name": "last tag byte flipped",
+      "sealed": "v1.BCvAfkhPKwVOYAltptkibAnivb1AMLOh0CtHPCrfGjqaUg2dOolIt0Nf_ITuiI47bdStq_b248BHzDUb7cBVEskAAQIDBAUGBwgJCgvu35VHH0sMNwMTL0JJAmYHKOApfQw6oHW-Wr45y4NSrQfhJb_sHDW_7oQtzGMRAZkD1viYpAQOM7jozoJm2XFWvWBElhDehOJou7ucCpu7LR1WnEFUq47aHRTnplLStvLZqxyjsaUuBsOr1pi_EhG9Ly-O7dv2V9i-ke9_dHSWTiqPoOSY0QfHWqnzl2QXpOE-gHVLGJqcS7djOOdeQKp_eOLbGAcYrXWlQ5F1ewADn_lmmFCaM4qM9nCPrIPUy1UYVFtdrIUawApYHBag8ug8S3RoflIgmqBu_mF4ldE-aq0Wuf75"
+    },
+    {
+      "name": "unknown version",
+      "sealed": "v2.BCvAfkhPKwVOYAltptkibAnivb1AMLOh0CtHPCrfGjqaUg2dOolIt0Nf_ITuiI47bdStq_b248BHzDUb7cBVEskAAQIDBAUGBwgJCgvu35VHH0sMNwMTL0JJAmYHKOApfQw6oHW-Wr45y4NSrQfhJb_sHDW_7oQtzGMRAZkD1viYpAQOM7jozoJm2XFWvWBElhDehOJou7ucCpu7LR1WnEFUq47aHRTnplLStvLZqxyjsaUuBsOr1pi_EhG9Ly-O7dv2V9i-ke9_dHSWTiqPoOSY0QfHWqnzl2QXpOE-gHVLGJqcS7djOOdeQKp_eOLbGAcYrXWlQ5F1ewADn_lmmFCaM4qM9nCPrIPUy1UYVFtdrIUawApYHBag8ug8S3RoflIgmqBu_mF4ldE-aq0Wuf74"
+    },
+    {
+      "name": "too short",
+      "sealed": "v1.BCvAfkhPKwVOYAltptkibAnivb1AMLOh0CtHPCrfGjqaUg2dOolIt0Nf_ITuiI47bdStq_b248BHzDUb7cBVEskAAQIDBAUGBwgJCgvu35U"
+    },
+    {
+      "name": "ephemeral key not uncompressed",
+      "sealed": "v1.BSvAfkhPKwVOYAltptkibAnivb1AMLOh0CtHPCrfGjqaUg2dOolIt0Nf_ITuiI47bdStq_b248BHzDUb7cBVEskAAQIDBAUGBwgJCgvu35VHH0sMNwMTL0JJAmYHKOApfQw6oHW-Wr45y4NSrQfhJb_sHDW_7oQtzGMRAZkD1viYpAQOM7jozoJm2XFWvWBElhDehOJou7ucCpu7LR1WnEFUq47aHRTnplLStvLZqxyjsaUuBsOr1pi_EhG9Ly-O7dv2V9i-ke9_dHSWTiqPoOSY0QfHWqnzl2QXpOE-gHVLGJqcS7djOOdeQKp_eOLbGAcYrXWlQ5F1ewADn_lmmFCaM4qM9nCPrIPUy1UYVFtdrIUawApYHBag8ug8S3RoflIgmqBu_mF4ldE-aq0Wuf74"
+    }
+  ]
+}

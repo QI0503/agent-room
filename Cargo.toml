@@ -74,6 +74,7 @@ core-foundation = "0.10.1"
 ed25519-dalek = { version = "2.2.0", features = ["zeroize"] }
 futures-util = "0.3.32"
 getrandom = "0.3.4"
+hkdf = "0.13.0"
 hmac = "0.13.0"
 interprocess = { version = "2.4.3", features = ["tokio"] }
 jsonschema = { version = "0.50.1", default-features = false }
@@ -87,6 +88,7 @@ opentelemetry = { version = "0.32.0", features = ["metrics", "trace"] }
 opentelemetry-otlp = { version = "0.32.0", default-features = false, features = ["http-proto", "metrics", "reqwest-blocking-client", "trace"] }
 opentelemetry_sdk = { version = "0.32.1", features = ["metrics", "trace"] }
 openidconnect = { version = "4.0.1", default-features = false, features = ["reqwest", "rustls-tls"] }
+p256 = { version = "0.13.2", default-features = false, features = ["ecdh", "std"] }
 proptest = "1.11.0"
 rand = "0.8.7"
 # 分享页的预览图（specs/redesign/project-rooms.md 的 3P-8a）：只要画字，不要系统字体、不解码 JPEG/GIF/WebP。

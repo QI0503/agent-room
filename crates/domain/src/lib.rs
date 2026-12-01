@@ -19,6 +19,7 @@ pub mod owner_handover;
 pub mod policy;
 pub mod private_rooms;
 pub mod project_rooms;
+pub mod push;
 pub mod reception;
 pub mod regions;
 pub mod room_excerpts;
