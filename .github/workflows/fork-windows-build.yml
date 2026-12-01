@@ -16,8 +16,8 @@ env:
   RUST_BACKTRACE: '1'
 
 jobs:
-  windows-installer:
-    name: Build Windows Installer and Sidecars
+  windows-checks:
+    name: Windows Checks and Tests
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -35,10 +35,10 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal --component clippy,rustfmt
           rustup default 1.97.1
 
-      - name: Restore Rust Cache
+      - name: Restore Rust Check Cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          shared-key: fork-windows-build
+          shared-key: fork-windows-checks
           add-job-id-key: false
 
       - name: Install Node Dependencies
@@ -63,6 +63,35 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked -p agent-room-bridge-core -p agent-room-bridge-ipc -p agent-room-bridge --all-targets -- -D warnings
           cargo test --locked -p agent-room-bridge-core -p agent-room-bridge-ipc -p agent-room-bridge
+
+  windows-installer:
+    name: Build Windows Installer and Sidecars
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: Setup Rust Toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+
+      - name: Restore Rust Release Cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: fork-windows-release
+          add-job-id-key: false
+
+      - name: Install Node Dependencies
+        shell: pwsh
+        run: corepack pnpm@10.28.0 install --frozen-lockfile
 
       - name: Build Desktop Installer and Sidecars
         shell: pwsh
