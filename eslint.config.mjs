@@ -25,6 +25,31 @@ export default tseslint.config(
     },
   },
   {
+    // iOS 外壳注入页面的脚本（apps/ios，specs/ios-app/design.md）：在 WKWebView 的页面里跑，
+    // 三个占位符由外壳在加载前换掉。
+    files: ['apps/ios/**/*.js'],
+    languageOptions: {
+      globals: {
+        __AGENT_ROOM_DEBUG__: 'readonly',
+        __AGENT_ROOM_PERMISSION__: 'readonly',
+        __AGENT_ROOM_VERSION__: 'readonly',
+        console: 'readonly',
+        document: 'readonly',
+        DOMException: 'readonly',
+        Event: 'readonly',
+        EventTarget: 'readonly',
+        FileReader: 'readonly',
+        getComputedStyle: 'readonly',
+        location: 'readonly',
+        navigator: 'readonly',
+        queueMicrotask: 'readonly',
+        requestAnimationFrame: 'readonly',
+        URL: 'readonly',
+        window: 'readonly',
+      },
+    },
+  },
+  {
     files: ['**/*.{ts,tsx}'],
     extends: [
       eslint.configs.recommended,

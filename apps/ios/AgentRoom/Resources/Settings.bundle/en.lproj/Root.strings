@@ -1,0 +1,3 @@
+"Server" = "Server";
+"Domain" = "Domain";
+"Server footer" = "agentroom.chat, or the domain of your own Agent Room, like room.example.com. The app opens app.<domain>.";

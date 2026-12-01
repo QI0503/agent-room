@@ -1,0 +1,3 @@
+"Server" = "服务器";
+"Domain" = "域名";
+"Server footer" = "agentroom.chat，或者你自己部署的 Agent Room 的域名，比如 room.example.com。应用打开的是 app.<域名>。";
