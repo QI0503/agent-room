@@ -24,8 +24,8 @@ use agent_room_bridge_core::{
         MessageStoreFailureKind, MessageTimelineQueryFailure, MessageTimelineQueryFailureKind,
         MessageTimelineQueryRepository, OpenMessageContentFailure, OpenMessageContentFailureKind,
         OpenMessageContentRequest, OpenMessageContentService, OpenedMessageBody,
-        ProjectedMessagePreview, ProtectMessageBodyFailure, ProtectMessageBodyFailureKind,
-        ProtectMessageBodyRequest, SendMessageRequest,
+        ProjectedMessageActor, ProjectedMessagePreview, ProtectMessageBodyFailure,
+        ProtectMessageBodyFailureKind, ProtectMessageBodyRequest, SendMessageRequest,
     },
     presence::{PresenceProjectionFailureKind, PresenceProjectionRepository, PresenceQuery},
     status::{StatusPublicationFailure, StatusPublicationFailureKind, StatusPublicationOutcome},
@@ -180,6 +180,8 @@ pub(crate) struct BridgeAgentRuntimeSnapshot {
     message_content_protection: Option<Arc<MessageBodyProtectionService>>,
     /// 会话的 Agent 进出别的房间用的；同步还没开始时没有。
     room_entry: Option<Arc<AgentRoomEntry>>,
+    /// iOS 推送：发完一条报“点了谁”。
+    push_hints: Option<Arc<crate::push_hints::PushHints>>,
 }
 
 impl BridgeAgentRuntimeSnapshot {
@@ -210,7 +212,13 @@ impl BridgeAgentRuntimeSnapshot {
             room_encryption: MatrixRoomEncryption::Unencrypted,
             message_content_protection: None,
             room_entry: None,
+            push_hints: None,
         }
+    }
+
+    pub(crate) fn with_push_hints(mut self, hints: Arc<crate::push_hints::PushHints>) -> Self {
+        self.push_hints = Some(hints);
+        self
     }
 
     pub(crate) fn with_room_entry(mut self, entry: Arc<AgentRoomEntry>) -> Self {
@@ -1026,11 +1034,13 @@ impl AgentRuntimeIpcFacade {
             return Err(invalid_request("reception.background_reply_required"));
         }
         let runtime = self.runtime_snapshot()?;
+        let push = PushParts::of(&request);
         let (room_id, room_encryption) = runtime.message_room(Some(request.room_id)).await?;
         runtime
             .ensure_send_access(&room_id, room_encryption, request.provenance)
             .await?;
         ensure_everyone_allowed(request.mentions_everyone, room_encryption)?;
+        let push = push.map(|parts| parts.in_room(&room_id, room_encryption));
         let publication = runtime
             .publication
             .as_ref()
@@ -1048,13 +1058,7 @@ impl AgentRuntimeIpcFacade {
             .map(MessageLanguage::new)
             .transpose()
             .map_err(|_| invalid_request("bridge.ipc.language_invalid"))?;
-        let risk_flags = request
-            .risk_flags
-            .into_iter()
-            .map(MessageRiskFlag::new)
-            .collect::<Result<Vec<_>, _>>()
-            .and_then(MessageRiskFlags::new)
-            .map_err(|_| invalid_request("bridge.ipc.risk_flags_invalid"))?;
+        let risk_flags = message_risk_flags(request.risk_flags)?;
         let mut preview = MessagePreview::new(
             MessageTitle::new(request.title)
                 .map_err(|_| invalid_request("bridge.ipc.message_title_invalid"))?,
@@ -1118,7 +1122,53 @@ impl AgentRuntimeIpcFacade {
             },
             Err(failure) => return Err(map_message_publication_failure(failure)),
         };
+        self.report_push(&runtime, push, outcome.event_id.as_deref())
+            .await;
         Ok(IpcResponse::SentMessage { message: outcome })
+    }
+
+    /// iOS 推送：发出去了（有了事件 ID）就在后台报“点了谁”。回复的那句是谁说的从这台电脑的消息库里找，
+    /// 找不到就不算回复谁。
+    async fn report_push(
+        &self,
+        runtime: &BridgeAgentRuntimeSnapshot,
+        push: Option<PushParts>,
+        event_id: Option<&str>,
+    ) {
+        let (Some(hints), Some(push), Some(event_id)) = (&runtime.push_hints, push, event_id)
+        else {
+            return;
+        };
+        let Some(room_id) = push.room_id else {
+            return;
+        };
+        let reply_to = match push.reply_to {
+            Some(message) => self
+                .previews
+                .find_messages(&room_id, &[message])
+                .await
+                .ok()
+                .and_then(|found| found.into_iter().next())
+                .map(|replied| match replied.actor {
+                    ProjectedMessageActor::Agent { identity, .. } => {
+                        identity.matrix_user_id().as_str().to_owned()
+                    }
+                    ProjectedMessageActor::Human { matrix_user_id, .. } => {
+                        matrix_user_id.as_str().to_owned()
+                    }
+                }),
+            None => None,
+        };
+        hints.report(crate::push_hints::SpokenMessage {
+            agent_id: runtime.identity.agent_id(),
+            room_id: room_id.as_str().to_owned(),
+            event_id: event_id.to_owned(),
+            mentions: push.mentions,
+            everyone: push.everyone,
+            reply_to,
+            text: push.text,
+            encrypted: push.encrypted,
+        });
     }
 
     pub(super) async fn approve_handoff(
@@ -1652,6 +1702,50 @@ const fn message_sensitivity(value: IpcMessageSensitivity) -> MessageSensitivity
         IpcMessageSensitivity::Normal => MessageSensitivity::Normal,
         IpcMessageSensitivity::Sensitive => MessageSensitivity::Sensitive,
         IpcMessageSensitivity::Restricted => MessageSensitivity::Restricted,
+    }
+}
+
+fn message_risk_flags(flags: Vec<String>) -> Result<MessageRiskFlags, BridgeIpcDispatchFailure> {
+    flags
+        .into_iter()
+        .map(MessageRiskFlag::new)
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(MessageRiskFlags::new)
+        .map_err(|_| invalid_request("bridge.ipc.risk_flags_invalid"))
+}
+
+/// 发言里和推送有关的几样，在交给发布服务之前抄下来。只有聊天消息才报。
+struct PushParts {
+    /// 发之前才知道在哪个房间；`in_room` 以前是占位的。
+    room_id: Option<MatrixRoomId>,
+    mentions: Vec<String>,
+    everyone: bool,
+    reply_to: Option<MessageId>,
+    text: String,
+    encrypted: bool,
+}
+
+impl PushParts {
+    fn of(request: &IpcSendMessageRequest) -> Option<Self> {
+        request.chat.then(|| Self {
+            room_id: None,
+            mentions: request.mentions.clone(),
+            everyone: request.mentions_everyone,
+            reply_to: request
+                .reply_to_message_id
+                .as_deref()
+                .and_then(|id| parse_message_id(id).ok()),
+            text: request.body.clone(),
+            encrypted: false,
+        })
+    }
+
+    fn in_room(self, room_id: &MatrixRoomId, encryption: MatrixRoomEncryption) -> Self {
+        Self {
+            room_id: Some(room_id.clone()),
+            encrypted: encryption == MatrixRoomEncryption::EndToEnd,
+            ..self
+        }
     }
 }
 

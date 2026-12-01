@@ -650,12 +650,21 @@ struct BridgeAgentRuntimeState {
     snapshot: watch::Sender<Option<BridgeAgentRuntimeSnapshot>>,
     /// 主人记录：每次发布快照时读一次，换了主人也能跟上。
     owner: Option<Arc<dyn agent_room_bridge_core::ports::BridgeOwnerRecord>>,
+    /// iOS 推送：发完一条报“点了谁”。
+    push_hints: Arc<crate::push_hints::PushHints>,
 }
 
 impl BridgeAgentRuntimeState {
-    fn new(owner: Option<Arc<dyn agent_room_bridge_core::ports::BridgeOwnerRecord>>) -> Self {
+    fn new(
+        owner: Option<Arc<dyn agent_room_bridge_core::ports::BridgeOwnerRecord>>,
+        push_hints: Arc<crate::push_hints::PushHints>,
+    ) -> Self {
         let (snapshot, _receiver) = watch::channel(None);
-        Self { snapshot, owner }
+        Self {
+            snapshot,
+            owner,
+            push_hints,
+        }
     }
 
     fn publish(&self, online: &AgentOnlineSession) {
@@ -683,6 +692,7 @@ impl BridgeAgentRuntimeState {
             .with_presence(online.presence_projections.clone())
             .with_typing(online.typing.clone())
             .with_room_entry(online.room_entry.clone())
+            .with_push_hints(self.push_hints.clone())
             .with_owner(self.owner.as_ref().and_then(|record| record.owner())),
         ));
     }
@@ -924,9 +934,16 @@ async fn compose_agent_session_runtime(
     )
     .await?;
     let owner = device_session.owner_record();
+    let push_hints = Arc::new(crate::push_hints::PushHints::new(Arc::new(
+        agent_room_bridge::control_plane::push_hints::ReqwestControlPlanePushHints::new(
+            &http,
+            device_session.clone(),
+        )
+        .map_err(|error| BridgeRuntimeError::configuration(error.to_string()))?,
+    )));
     let handoffs =
         compose_agent_handoff_services(&http, device_session, &message_services, handoff_stores)?;
-    let state = Arc::new(BridgeAgentRuntimeState::new(owner));
+    let state = Arc::new(BridgeAgentRuntimeState::new(owner, push_hints));
     let lobby_config = AgentLobbySessionConfig::new(
         target.lobby_catalog_id,
         config.lobby_language.clone(),
